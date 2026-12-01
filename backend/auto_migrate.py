@@ -112,6 +112,7 @@ def run_auto_migrations(engine):
                 buyer_company_name VARCHAR,
                 phone VARCHAR,
                 email VARCHAR,
+                instagram_id VARCHAR,
                 city VARCHAR,
                 internal_notes TEXT
             );
@@ -221,7 +222,10 @@ def run_auto_migrations(engine):
                 gmail_app_password VARCHAR,
                 whatsapp_api_key VARCHAR,
                 whatsapp_phone_number_id VARCHAR,
-                whatsapp_verify_token VARCHAR
+                whatsapp_verify_token VARCHAR,
+                instagram_access_token VARCHAR,
+                instagram_account_id VARCHAR,
+                instagram_verify_token VARCHAR
             );
         """, "CREATE TABLE settings")
 
@@ -320,6 +324,9 @@ def run_auto_migrations(engine):
         ]:
             _add_column_if_missing(conn, is_sqlite, "conversations", col, definition)
 
+        # — customers table —
+        _add_column_if_missing(conn, is_sqlite, "customers", "instagram_id", "VARCHAR")
+
         # — settings table — every column the model defines —
         settings_cols = [
             ("business_name",            "VARCHAR DEFAULT 'Garment Manufacturer'"),
@@ -364,6 +371,9 @@ def run_auto_migrations(engine):
             ("whatsapp_api_key",         "VARCHAR"),
             ("whatsapp_phone_number_id", "VARCHAR"),
             ("whatsapp_verify_token",    "VARCHAR"),
+            ("instagram_access_token",   "VARCHAR"),
+            ("instagram_account_id",     "VARCHAR"),
+            ("instagram_verify_token",   "VARCHAR"),
         ]
         for col, definition in settings_cols:
             _add_column_if_missing(conn, is_sqlite, "settings", col, definition)

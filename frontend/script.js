@@ -2023,6 +2023,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 setVal('setting-whatsapp-phone-id', currentSettings.whatsapp_phone_number_id || '');
                 setVal('setting-whatsapp-api-key', currentSettings.whatsapp_phone_number_id ? '********' : '');
                 setVal('setting-whatsapp-verify-token', currentSettings.whatsapp_verify_token || '');
+                setVal('setting-instagram-account-id', currentSettings.instagram_account_id || '');
+                setVal('setting-instagram-access-token', currentSettings.instagram_account_id ? '********' : '');
+                setVal('setting-instagram-verify-token', currentSettings.instagram_verify_token || '');
                 // Load Company Brain Rules
                 fetchCompanyBrain();
             }
@@ -2287,7 +2290,62 @@ document.addEventListener('DOMContentLoaded', () => {
         saveSettings(payload, this);
     });
 
+    // Integrations - Shared Copy & Connection Test Helpers
+    function setupWebhookHelper(inputId, btnId, path) {
+        const inputEl = document.getElementById(inputId);
+        if (inputEl) inputEl.value = `${window.location.origin}${path}`;
+        document.getElementById(btnId)?.addEventListener('click', async () => {
+            const url = inputEl?.value || '';
+            if (!url) return;
+            try {
+                await navigator.clipboard.writeText(url);
+                showToast('Webhook URL copied to clipboard!', 'success');
+            } catch (e) {
+                inputEl?.select();
+                showToast('Select and copy the Webhook URL', 'info');
+            }
+        });
+    }
+
+    function setupConnectionTest(btnId, statusId, endpoint, formatSuccess, label) {
+        document.getElementById(btnId)?.addEventListener('click', async function() {
+            const statusEl = document.getElementById(statusId);
+            this.disabled = true;
+            const origHtml = this.innerHTML;
+            this.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Testing...';
+            if (statusEl) { statusEl.textContent = ''; statusEl.style.color = 'var(--text-muted)'; }
+            try {
+                const res = await fetch(endpoint, { method: 'POST' });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === 'connected') {
+                    const msg = formatSuccess(data);
+                    if (statusEl) { statusEl.textContent = msg; statusEl.style.color = '#10b981'; }
+                    showToast(msg, 'success');
+                } else {
+                    const errMsg = data.detail || `${label} connection test failed`;
+                    if (statusEl) { statusEl.textContent = errMsg; statusEl.style.color = '#ef4444'; }
+                    showToast(errMsg, 'error');
+                }
+            } catch (e) {
+                if (statusEl) { statusEl.textContent = 'Network error'; statusEl.style.color = '#ef4444'; }
+                showToast(`Error testing ${label} connection`, 'error');
+            } finally {
+                this.disabled = false;
+                this.innerHTML = origHtml;
+            }
+        });
+    }
+
     // Integrations - WhatsApp
+    setupWebhookHelper('wa-webhook-url-input', 'copy-wa-webhook-btn', '/integrations/whatsapp/webhook');
+    setupConnectionTest(
+        'test-wa-connection-btn',
+        'wa-connection-status',
+        '/integrations/whatsapp/test',
+        (d) => `Connected: ${d.verified_name} (${d.display_phone_number})`,
+        'WhatsApp'
+    );
+
     document.getElementById('save-settings-integrations-wa')?.addEventListener('click', function() {
         const phoneId = document.getElementById('setting-whatsapp-phone-id').value.trim();
         const apiKey = document.getElementById('setting-whatsapp-api-key').value.trim();
@@ -2299,6 +2357,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = { whatsapp_phone_number_id: phoneId, whatsapp_verify_token: verifyToken };
         if (apiKey !== '********') {
             payload.whatsapp_api_key = apiKey;
+        }
+        saveSettings(payload, this);
+    });
+
+    // Integrations - Instagram
+    setupWebhookHelper('ig-webhook-url-input', 'copy-ig-webhook-btn', '/integrations/instagram/webhook');
+    setupConnectionTest(
+        'test-ig-connection-btn',
+        'ig-connection-status',
+        '/integrations/instagram/test',
+        (d) => `Connected: @${d.username} (${d.account_id})`,
+        'Instagram'
+    );
+
+    document.getElementById('save-settings-integrations-ig')?.addEventListener('click', function() {
+        const accountId = document.getElementById('setting-instagram-account-id').value.trim();
+        const accessToken = document.getElementById('setting-instagram-access-token').value.trim();
+        const verifyToken = document.getElementById('setting-instagram-verify-token').value.trim();
+        if (!accountId || !accessToken) {
+            showToast('Please fill in Instagram Account ID and Access Token.', 'error');
+            return;
+        }
+        const payload = { instagram_account_id: accountId, instagram_verify_token: verifyToken };
+        if (accessToken !== '********') {
+            payload.instagram_access_token = accessToken;
         }
         saveSettings(payload, this);
     });

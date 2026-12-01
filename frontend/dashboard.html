@@ -100,10 +100,9 @@
                         <i class="fa-brands fa-whatsapp text-whatsapp"></i>
                         <span>WhatsApp</span>
                     </a>
-                    <a href="#" class="menu-item disabled-channel">
+                    <a href="#" class="menu-item channel-item" id="channel-instagram" data-channel="Instagram">
                         <i class="fa-brands fa-instagram text-instagram"></i>
                         <span>Instagram</span>
-                        <span class="coming-soon">Soon</span>
                     </a>
                 </div>
             </nav>
@@ -793,6 +792,14 @@
                             <h3 class="settings-section-title"><i class="fa-brands fa-whatsapp text-whatsapp"></i> WhatsApp Cloud API</h3>
                             <p style="font-size: 13px; color: var(--text-light); margin-bottom: 16px;">Connect your official WhatsApp Business API to sync chats directly.</p>
                             <div class="form-group">
+                                <label class="form-label">Meta Webhook Callback URL</label>
+                                <div style="display: flex; gap: 8px; align-items: center;">
+                                    <input type="text" class="form-input" id="wa-webhook-url-input" readonly style="font-family: monospace; font-size: 0.82rem;">
+                                    <button type="button" class="btn-secondary btn-sm" id="copy-wa-webhook-btn" style="white-space: nowrap;"><i class="fa-regular fa-copy"></i> Copy URL</button>
+                                </div>
+                                <small style="color: var(--text-muted); font-size: 0.78rem;">Paste this URL and your Verify Token in Meta Developer Portal → WhatsApp → Configuration.</small>
+                            </div>
+                            <div class="form-group">
                                 <label class="form-label">Phone Number ID</label>
                                 <input type="text" class="form-input" id="setting-whatsapp-phone-id" placeholder="e.g. 10293847561">
                             </div>
@@ -804,7 +811,41 @@
                                 <label class="form-label">Webhook Verify Token (Optional)</label>
                                 <input type="text" class="form-input" id="setting-whatsapp-verify-token" placeholder="Create a secret token">
                             </div>
-                            <button class="btn-primary" id="save-settings-integrations-wa">Save WhatsApp Credentials</button>
+                            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                                <button class="btn-primary" id="save-settings-integrations-wa">Save WhatsApp Credentials</button>
+                                <button type="button" class="btn-secondary" id="test-wa-connection-btn"><i class="fa-solid fa-plug-circle-check"></i> Test Connection</button>
+                                <span id="wa-connection-status" style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);"></span>
+                            </div>
+                        </div>
+
+                        <div class="settings-section">
+                            <h3 class="settings-section-title"><i class="fa-brands fa-instagram text-instagram"></i> Instagram DM (Meta Graph API)</h3>
+                            <p style="font-size: 13px; color: var(--text-light); margin-bottom: 16px;">Connect your Instagram Business account to sync DMs and enable AI auto-replies.</p>
+                            <div class="form-group">
+                                <label class="form-label">Meta Instagram Webhook URL</label>
+                                <div style="display: flex; gap: 8px; align-items: center;">
+                                    <input type="text" class="form-input" id="ig-webhook-url-input" readonly style="font-family: monospace; font-size: 0.82rem;">
+                                    <button type="button" class="btn-secondary btn-sm" id="copy-ig-webhook-btn" style="white-space: nowrap;"><i class="fa-regular fa-copy"></i> Copy URL</button>
+                                </div>
+                                <small style="color: var(--text-muted); font-size: 0.78rem;">Configure this Webhook URL and Verify Token in Meta Developer Portal → Instagram → Webhooks.</small>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Instagram Business Account / Page ID</label>
+                                <input type="text" class="form-input" id="setting-instagram-account-id" placeholder="e.g. 17841400000000000">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Instagram / Page Access Token</label>
+                                <input type="password" class="form-input" id="setting-instagram-access-token" placeholder="EAAI...">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Webhook Verify Token (Optional)</label>
+                                <input type="text" class="form-input" id="setting-instagram-verify-token" placeholder="Create a secret token">
+                            </div>
+                            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                                <button class="btn-primary" id="save-settings-integrations-ig">Save Instagram Credentials</button>
+                                <button type="button" class="btn-secondary" id="test-ig-connection-btn"><i class="fa-solid fa-plug-circle-check"></i> Test Connection</button>
+                                <span id="ig-connection-status" style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);"></span>
+                            </div>
                         </div>
                     </div>
 
@@ -1170,6 +1211,7 @@
                         <label class="form-label">Channel</label>
                         <select class="form-select" id="new-lead-channel">
                             <option value="WhatsApp">WhatsApp</option>
+                            <option value="Instagram">Instagram DM</option>
                             <option value="Website">Website Chat</option>
                             <option value="Email">Email</option>
                         </select>
@@ -1194,6 +1236,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261201_v3"></script>
+    <script src="script.js?v=20261201_v5"></script>
 </body>
 </html>

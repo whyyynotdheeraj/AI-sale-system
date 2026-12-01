@@ -388,7 +388,7 @@ def update_settings(update: schemas.SettingsUpdate, admin=Depends(get_current_ad
         db.commit()
         db.refresh(settings)
     for key, value in update.model_dump(exclude_unset=True).items():
-        if key in ("gmail_app_password", "whatsapp_api_key") and value == "********":
+        if key in ("gmail_app_password", "whatsapp_api_key", "instagram_access_token") and value == "********":
             continue
         setattr(settings, key, value)
     db.commit()
@@ -725,6 +725,11 @@ async def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_
                 if settings:
                     from .integrations.whatsapp.service import whatsapp_service
                     whatsapp_service.send_whatsapp_message(db, settings, customer.phone, msg_in.text)
+            elif conv.channel == "Instagram" and customer.instagram_id:
+                settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+                if settings:
+                    from .integrations.instagram.service import instagram_service
+                    instagram_service.send_instagram_message(db, settings, customer.instagram_id, msg_in.text)
             elif conv.channel == "Website":
                 await manager.send_to_customer(customer.id, {
                     "type": "new_message",
@@ -768,6 +773,9 @@ async def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_
                     elif conv.channel == "WhatsApp" and customer.phone:
                         from .integrations.whatsapp.service import whatsapp_service
                         whatsapp_service.send_whatsapp_message(db, settings, customer.phone, reply_text)
+                    elif conv.channel == "Instagram" and customer.instagram_id:
+                        from .integrations.instagram.service import instagram_service
+                        instagram_service.send_instagram_message(db, settings, customer.instagram_id, reply_text)
                     elif conv.channel == "Website":
                         await manager.send_to_customer(customer.id, {
                             "type": "new_message",
@@ -873,6 +881,13 @@ async def approve_message(msg_id: int, admin=Depends(get_current_admin), db: Ses
             success = whatsapp_service.send_whatsapp_message(db, settings, customer.phone, msg.text)
         else:
             # In sandbox/simulation mode without live Meta API keys, still approve locally
+            success = True
+    elif conv.channel == "Instagram" and customer.instagram_id:
+        settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+        if settings and settings.instagram_access_token and settings.instagram_account_id:
+            from .integrations.instagram.service import instagram_service
+            success = instagram_service.send_instagram_message(db, settings, customer.instagram_id, msg.text)
+        else:
             success = True
     else:
         # Website chat or local simulation

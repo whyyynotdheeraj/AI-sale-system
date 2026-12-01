@@ -175,8 +175,11 @@ class WhatsAppService:
                         
                         # Use background task to execute async WebSocket send safely
                         import asyncio
-                        loop = asyncio.get_event_loop()
-                        if loop.is_running():
+                        try:
+                            loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            loop = None
+                        if loop and loop.is_running():
                             loop.create_task(manager.broadcast_to_admins({
                                 "type": "new_message",
                                 "conversation_id": conversation.id,
@@ -184,15 +187,17 @@ class WhatsAppService:
                                 "message": msg_payload
                             }))
 
-                        # 4. Trigger AI Auto-reply if active
+                        # 4. Trigger AI Auto-reply (or Draft if auto-send is disabled)
                         if conversation.is_ai_managed and settings.ai_enabled:
                             logger.info("[WhatsApp][AI] Generating reply for customer %s", customer.phone)
                             reply_text = generate_sales_reply(settings, customer, conversation, body, db=db)
-                            
-                            # Send WhatsApp message
-                            sent = self.send_whatsapp_message(db, settings, customer.phone, reply_text)
-                            
-                            if sent:
+
+                            should_save = True
+                            if settings.ai_auto_send:
+                                sent = self.send_whatsapp_message(db, settings, customer.phone, reply_text)
+                                should_save = sent
+
+                            if should_save:
                                 ai_msg = models.Message(
                                     conversation_id=conversation.id,
                                     sender="ai" if settings.ai_auto_send else "ai_draft",
@@ -208,19 +213,19 @@ class WhatsAppService:
                                 conversation.last_message_time = ai_msg.timestamp
                                 db.commit()
                                 db.refresh(ai_msg)
-                                
-                                # Broadcast AI response to UI
-                                loop.create_task(manager.broadcast_to_admins({
-                                    "type": "new_message",
-                                    "conversation_id": conversation.id,
-                                    "customer_id": customer.id,
-                                    "message": {
-                                        "id": ai_msg.id,
-                                        "sender": ai_msg.sender,
-                                        "text": ai_msg.text,
-                                        "timestamp": ai_msg.timestamp
-                                    }
-                                }))
+
+                                if loop and loop.is_running():
+                                    loop.create_task(manager.broadcast_to_admins({
+                                        "type": "new_message",
+                                        "conversation_id": conversation.id,
+                                        "customer_id": customer.id,
+                                        "message": {
+                                            "id": ai_msg.id,
+                                            "sender": ai_msg.sender,
+                                            "text": ai_msg.text,
+                                            "timestamp": ai_msg.timestamp
+                                        }
+                                    }))
                 except Exception as e:
                     logger.error("[WhatsApp Webhook] DB error processing incoming webhook payload: %s", e)
                     db.rollback()

@@ -41,6 +41,7 @@ class Customer(Base):
     buyer_company_name = Column(String, nullable=True)
     phone = Column(String, nullable=True)
     email = Column(String, nullable=True)
+    instagram_id = Column(String, nullable=True, index=True)
     city = Column(String, nullable=True)
     internal_notes = Column(Text, nullable=True)
 
@@ -158,6 +159,9 @@ class Settings(Base):
     whatsapp_api_key = Column(String, nullable=True)
     whatsapp_phone_number_id = Column(String, nullable=True)
     whatsapp_verify_token = Column(String, nullable=True)
+    instagram_access_token = Column(String, nullable=True)
+    instagram_account_id = Column(String, nullable=True)
+    instagram_verify_token = Column(String, nullable=True)
 
     company = relationship("Company", back_populates="settings")
 
