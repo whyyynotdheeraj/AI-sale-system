@@ -94,10 +94,12 @@ class CustomerUpdate(BaseModel):
     interested_product: Optional[str] = None
     quantity: Optional[int] = None
     budget: Optional[float] = None
+    stage: Optional[str] = None
     lead_status: Optional[str] = None
     lead_score: Optional[int] = None
     ai_summary: Optional[str] = None
     is_ai_managed: Optional[bool] = None
+    assigned_agent_id: Optional[int] = None
 
 class CustomerResponse(CustomerBase):
     id: int
@@ -106,6 +108,7 @@ class CustomerResponse(CustomerBase):
     interested_product: Optional[str] = None
     quantity: Optional[int] = None
     budget: Optional[float] = None
+    stage: Optional[str] = "New Inquiry"
     lead_status: str = "Cold"
     lead_score: int = 10
     ai_summary: Optional[str] = None
@@ -117,6 +120,8 @@ class CustomerResponse(CustomerBase):
     simulation_stage: int = 0
     channel: str = "Website"
     status: str = "New"
+    assigned_agent_id: Optional[int] = None
+    assigned_agent_name: Optional[str] = None
 
     class Config:
         from_attributes = True

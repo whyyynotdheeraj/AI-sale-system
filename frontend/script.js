@@ -126,10 +126,31 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 let pollIntervalId = null;
 function initApp() {
+    loadAssignedRepOptions();
     fetchCustomers(true); // Load customers and auto-select the first one
     connectAdminWebSocket();
     if (!pollIntervalId) {
         pollIntervalId = setInterval(() => fetchCustomers(false), 15000);
+    }
+}
+
+async function loadAssignedRepOptions() {
+    const select = document.getElementById('details-assigned-rep');
+    if (!select) return;
+    try {
+        const res = await fetch('/team-members');
+        if (!res.ok) return;
+        const members = await res.json();
+        const activeMembers = members.filter(m => (m.status || 'Active') === 'Active');
+        select.innerHTML = '<option value="">Unassigned</option>' + activeMembers.map(m =>
+            `<option value="${m.id}">${escapeHtml(m.name)} (${escapeHtml(m.role)})</option>`
+        ).join('');
+        if (selectedCustomerId) {
+            const cust = customers.find(c => c.id === selectedCustomerId);
+            if (cust) select.value = cust.assigned_agent_id ? String(cust.assigned_agent_id) : '';
+        }
+    } catch (e) {
+        console.error('Error loading team rep options:', e);
     }
 }
 
@@ -506,7 +527,94 @@ function setupEventListeners() {
         if (!selectedCustomerId) return showToast("Please select a conversation first", "error");
         handleModeToggle({ target: { checked: false } });
         simulationModeCheckbox.checked = false;
-        showToast("Conversation switched to Human Executive handling");
+        const repSelect = document.getElementById('details-assigned-rep');
+        if (repSelect) repSelect.focus();
+        showToast("Conversation switched to Human Executive handling — select a rep in Customer Details");
+    });
+
+    // Right Panel: Assigned Rep Selector
+    document.getElementById('details-assigned-rep')?.addEventListener('change', async (e) => {
+        if (!selectedCustomerId) return;
+        const val = e.target.value ? parseInt(e.target.value, 10) : 0;
+        try {
+            const payload = { assigned_agent_id: val };
+            if (val > 0) payload.is_ai_managed = false;
+            const res = await fetch(`/customers/${selectedCustomerId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                const updated = await res.json();
+                const idx = customers.findIndex(c => c.id === updated.id);
+                if (idx >= 0) customers[idx] = updated;
+                simulationModeCheckbox.checked = updated.is_ai_managed;
+                renderConversationsList();
+                showToast(updated.assigned_agent_name ? `Assigned to ${updated.assigned_agent_name}` : 'Rep unassigned', 'success');
+            } else {
+                showToast('Failed to assign representative', 'error');
+            }
+        } catch (err) {
+            showToast('Error assigning representative', 'error');
+        }
+    });
+
+    // Right Panel: Inline Deal Edit Form
+    const toggleEditDealBtn = document.getElementById('toggle-edit-deal-btn');
+    const dealViewRows = document.getElementById('deal-view-rows');
+    const dealEditForm = document.getElementById('deal-edit-form');
+    const cancelDealEditBtn = document.getElementById('cancel-deal-edit-btn');
+    const saveDealEditBtn = document.getElementById('save-deal-edit-btn');
+
+    function setDealEditMode(editing) {
+        if (dealViewRows) dealViewRows.style.display = editing ? 'none' : 'block';
+        if (dealEditForm) dealEditForm.style.display = editing ? 'flex' : 'none';
+    }
+
+    if (toggleEditDealBtn) toggleEditDealBtn.addEventListener('click', () => {
+        if (!selectedCustomerId) return showToast("Please select a conversation first", "error");
+        const isHidden = !dealEditForm || dealEditForm.style.display === 'none';
+        setDealEditMode(isHidden);
+    });
+    if (cancelDealEditBtn) cancelDealEditBtn.addEventListener('click', () => setDealEditMode(false));
+
+    if (saveDealEditBtn) saveDealEditBtn.addEventListener('click', async () => {
+        if (!selectedCustomerId) return;
+        const qtyRaw = document.getElementById('edit-deal-quantity')?.value;
+        const budgetRaw = document.getElementById('edit-deal-budget')?.value;
+        const payload = {
+            phone: document.getElementById('edit-deal-phone')?.value.trim() || null,
+            city: document.getElementById('edit-deal-city')?.value.trim() || null,
+            interested_product: document.getElementById('edit-deal-product')?.value.trim() || null,
+            quantity: qtyRaw !== '' ? parseInt(qtyRaw, 10) : null,
+            budget: budgetRaw !== '' ? parseFloat(budgetRaw) : null,
+            stage: document.getElementById('edit-deal-stage')?.value || 'New Inquiry'
+        };
+        saveDealEditBtn.disabled = true;
+        saveDealEditBtn.textContent = 'Saving...';
+        try {
+            const res = await fetch(`/customers/${selectedCustomerId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                const updated = await res.json();
+                const idx = customers.findIndex(c => c.id === updated.id);
+                if (idx >= 0) customers[idx] = updated;
+                updateRightPanel(updated);
+                renderConversationsList();
+                setDealEditMode(false);
+                showToast('Deal details saved!', 'success');
+            } else {
+                showToast('Failed to save deal details', 'error');
+            }
+        } catch (err) {
+            showToast('Error saving deal details', 'error');
+        } finally {
+            saveDealEditBtn.disabled = false;
+            saveDealEditBtn.textContent = 'Save';
+        }
     });
 }
 
@@ -1062,10 +1170,28 @@ function updateRightPanel(customer) {
     detailsEmail.innerText = customer.email || '-';
     detailsCity.innerText = customer.city || '-';
     detailsPlatform.innerText = customer.channel || 'Website';
+
+    const repSelect = document.getElementById('details-assigned-rep');
+    if (repSelect) repSelect.value = customer.assigned_agent_id ? String(customer.assigned_agent_id) : '';
     
     detailsProduct.innerText = customer.interested_product || 'Not provided';
     detailsQuantity.innerText = customer.quantity || 'Not provided';
     detailsBudget.innerText = customer.budget ? `$${Number(customer.budget).toLocaleString(undefined, {minimumFractionDigits: 2})}` : 'Not provided';
+    const stageEl = document.getElementById('details-stage');
+    if (stageEl) stageEl.innerText = customer.stage || 'New Inquiry';
+
+    // Prefill inline Deal Edit form & ensure view mode by default
+    const dealView = document.getElementById('deal-view-rows');
+    const dealForm = document.getElementById('deal-edit-form');
+    if (dealView) dealView.style.display = 'block';
+    if (dealForm) dealForm.style.display = 'none';
+    const setEdit = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+    setEdit('edit-deal-phone', customer.phone || '');
+    setEdit('edit-deal-city', customer.city || '');
+    setEdit('edit-deal-product', customer.interested_product || '');
+    setEdit('edit-deal-quantity', customer.quantity || '');
+    setEdit('edit-deal-budget', customer.budget || '');
+    setEdit('edit-deal-stage', customer.stage || 'New Inquiry');
     
     if (customer.ai_summary) {
         detailsSummary.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles text-spark"></i> ${escapeHtml(customer.ai_summary)}`;
@@ -2414,6 +2540,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (res.ok) {
                 const members = await res.json();
                 renderTeamMembers(members);
+                loadAssignedRepOptions();
             }
         } catch(e) { console.error('Error loading team', e); }
     }
@@ -2696,25 +2823,43 @@ document.addEventListener('DOMContentLoaded', () => {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
     }
 
+    function normalizeTaskStatus(rawStatus) {
+        const s = (rawStatus || 'pending').toLowerCase();
+        if (s === 'completed' || s === 'done') return 'done';
+        if (s === 'in-progress' || s === 'in_progress') return 'in-progress';
+        return 'pending';
+    }
+
+    function normalizeTaskPriority(rawType) {
+        const v = (rawType || '').toLowerCase();
+        if (PRIORITY_CONFIG[v]) return v;
+        if (v.includes('followup') || v.includes('task')) return 'high';
+        return 'medium';
+    }
+
     async function fetchWorkflowTasks() {
         try {
             const res = await fetch('/api/workflow-tasks');
             if (res.ok) {
                 const raw = await res.json();
-                backendTasksCache = raw.map(t => ({
-                    id: `ai-task-${t.id}`,
-                    backendId: t.id,
-                    customerId: t.customer_id,
-                    isBackend: true,
-                    title: t.description || t.task_type || 'AI Follow-up Task',
-                    description: [t.customer_name ? `Lead: ${t.customer_name}` : '', t.task_type ? `Type: ${t.task_type}` : ''].filter(Boolean).join(' • '),
-                    status: t.status === 'completed' ? 'done' : 'pending',
-                    priority: 'high',
-                    due: t.due_date || null,
-                    tags: ['AI Workflow'],
-                    reminder: false,
-                    createdAt: t.created_at
-                }));
+                backendTasksCache = raw.map(t => {
+                    const isAiGenerated = (t.notes || '').includes('Auto-generated') || (t.notes || '').includes('Autonomous AI') || !!t.customer_id;
+                    return {
+                        id: `db-task-${t.id}`,
+                        backendId: t.id,
+                        customerId: t.customer_id || 0,
+                        isBackend: true,
+                        title: t.title || 'Follow-up Task',
+                        description: [t.customer_name && t.customer_name !== 'General' ? `Lead: ${t.customer_name}` : '', t.notes || ''].filter(Boolean).join(' • '),
+                        rawNotes: t.notes || '',
+                        status: normalizeTaskStatus(t.status),
+                        priority: normalizeTaskPriority(t.action_type),
+                        due: t.due_date || null,
+                        tags: [isAiGenerated ? 'AI Workflow' : 'Task'],
+                        reminder: false,
+                        createdAt: t.created_at
+                    };
+                });
             }
         } catch (e) {
             console.error('Error loading workflow tasks:', e);
@@ -2810,9 +2955,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
                     ${task.customerId ? `<button class="task-open-lead-btn" data-customer-id="${task.customerId}" title="Open Lead Chat" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--color-primary);font-size:0.75rem;"><i class="fa-solid fa-comments"></i></button>` : ''}
-                    ${(!task.isBackend && task.status !== 'done') ? `<button class="task-status-btn" data-id="${escapeHtml(task.id)}" title="Change Status" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--text-muted);font-size:0.75rem;"><i class="fa-solid fa-arrows-spin"></i></button>` : ''}
-                    ${!task.isBackend ? `<button class="task-edit-btn" data-id="${escapeHtml(task.id)}" title="Edit" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--text-muted);font-size:0.75rem;"><i class="fa-solid fa-pen"></i></button>` : ''}
-                    ${!task.isBackend ? `<button class="task-delete-btn" data-id="${escapeHtml(task.id)}" title="Delete" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:#ef4444;font-size:0.75rem;"><i class="fa-solid fa-trash"></i></button>` : ''}
+                    ${task.status !== 'done' ? `<button class="task-status-btn" data-id="${escapeHtml(task.id)}" data-backend="${task.isBackend ? '1' : '0'}" data-backend-id="${task.backendId || ''}" title="Change Status" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--text-muted);font-size:0.75rem;"><i class="fa-solid fa-arrows-spin"></i></button>` : ''}
+                    <button class="task-edit-btn" data-id="${escapeHtml(task.id)}" title="Edit" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:var(--text-muted);font-size:0.75rem;"><i class="fa-solid fa-pen"></i></button>
+                    <button class="task-delete-btn" data-id="${escapeHtml(task.id)}" data-backend="${task.isBackend ? '1' : '0'}" data-backend-id="${task.backendId || ''}" title="Delete" style="background:none;border:1px solid var(--border-color);border-radius:8px;width:30px;height:30px;cursor:pointer;color:#ef4444;font-size:0.75rem;"><i class="fa-solid fa-trash"></i></button>
                 </div>
             </div>`;
         }).join('');
@@ -2832,7 +2977,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (res.ok) {
                         await fetchWorkflowTasks();
                         renderTasks();
-                        showToast(`AI task marked ${newStatus}`, 'success');
+                        showToast(`Task marked ${newStatus}`, 'success');
                     }
                     return;
                 }
@@ -2849,8 +2994,26 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         });
         taskListContainer.querySelectorAll('.task-status-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const id = e.currentTarget.dataset.id;
+            btn.addEventListener('click', async (e) => {
+                const btnEl = e.currentTarget;
+                const isBackend = btnEl.dataset.backend === '1';
+                if (isBackend) {
+                    const task = backendTasksCache.find(x => x.id === btnEl.dataset.id);
+                    const cycle = ['pending', 'in-progress', 'done'];
+                    const nextStatus = task ? cycle[(cycle.indexOf(task.status) + 1) % cycle.length] : 'in-progress';
+                    const res = await fetch(`/api/workflow-tasks/${btnEl.dataset.backendId}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ status: nextStatus === 'done' ? 'completed' : nextStatus })
+                    });
+                    if (res.ok) {
+                        await fetchWorkflowTasks();
+                        renderTasks();
+                        showToast('Status: ' + nextStatus, 'success');
+                    }
+                    return;
+                }
+                const id = btnEl.dataset.id;
                 const tasks = loadLocalTasks();
                 const t = tasks.find(x => x.id === id);
                 if (t) {
@@ -2865,8 +3028,18 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.addEventListener('click', (e) => { openEditTask(e.currentTarget.dataset.id); });
         });
         taskListContainer.querySelectorAll('.task-delete-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const id = e.currentTarget.dataset.id;
+            btn.addEventListener('click', async (e) => {
+                const btnEl = e.currentTarget;
+                if (btnEl.dataset.backend === '1') {
+                    const res = await fetch(`/api/workflow-tasks/${btnEl.dataset.backendId}`, { method: 'DELETE' });
+                    if (res.ok) {
+                        await fetchWorkflowTasks();
+                        renderTasks();
+                        showToast('Task deleted', 'success');
+                    }
+                    return;
+                }
+                const id = btnEl.dataset.id;
                 let tasks = loadLocalTasks();
                 tasks = tasks.filter(x => x.id !== id);
                 saveLocalTasks(tasks); renderTasks();
@@ -2889,57 +3062,95 @@ document.addEventListener('DOMContentLoaded', () => {
     function closeModal() { if (taskModal) taskModal.style.display = 'none'; }
 
     function openEditTask(id) {
-        const tasks = loadLocalTasks();
-        const t = tasks.find(x => x.id === id);
+        const t = getAllTasks().find(x => x.id === id);
         if (!t) return;
         editingTaskId = id;
         if (taskModal) taskModal.style.display = 'flex';
         document.getElementById('task-modal-title').textContent = 'Edit Task';
         document.getElementById('task-title-input').value = t.title || '';
-        document.getElementById('task-desc-input').value = t.description || '';
+        document.getElementById('task-desc-input').value = t.isBackend ? (t.rawNotes || '') : (t.description || '');
         document.getElementById('task-due-input').value = t.due || '';
         document.getElementById('task-priority-input').value = t.priority || 'medium';
         document.getElementById('task-tags-input').value = (t.tags || []).join(', ');
         document.getElementById('task-reminder-check').checked = !!t.reminder;
     }
 
-    function saveTask() {
+    async function saveTask() {
         const title = document.getElementById('task-title-input').value.trim();
         if (!title) { showToast('Title is required', 'error'); return; }
 
-        const tasks = loadLocalTasks();
+        const description = document.getElementById('task-desc-input').value.trim();
+        const due = document.getElementById('task-due-input').value || null;
+        const priority = document.getElementById('task-priority-input').value;
         const tagsRaw = document.getElementById('task-tags-input').value;
         const tags = tagsRaw ? tagsRaw.split(',').map(t => t.trim()).filter(Boolean) : [];
-        const due = document.getElementById('task-due-input').value || null;
         const reminder = document.getElementById('task-reminder-check').checked;
 
         if (editingTaskId) {
+            const existing = getAllTasks().find(x => x.id === editingTaskId);
+            if (existing && existing.isBackend) {
+                const res = await fetch(`/api/workflow-tasks/${existing.backendId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title, notes: description, due_date: due, action_type: priority })
+                });
+                if (res.ok) {
+                    closeModal();
+                    await fetchWorkflowTasks();
+                    renderTasks();
+                    showToast('Task updated!', 'success');
+                }
+                return;
+            }
+            const tasks = loadLocalTasks();
             const t = tasks.find(x => x.id === editingTaskId);
             if (t) {
                 t.title = title;
-                t.description = document.getElementById('task-desc-input').value.trim();
+                t.description = description;
                 t.due = due;
-                t.priority = document.getElementById('task-priority-input').value;
+                t.priority = priority;
                 t.tags = tags;
                 t.reminder = reminder;
+                saveLocalTasks(tasks);
             }
+            closeModal();
+            renderTasks();
+            showToast('Task updated!', 'success');
         } else {
+            try {
+                const res = await fetch('/api/workflow-tasks', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title, notes: description, due_date: due, action_type: priority, status: 'pending' })
+                });
+                if (res.ok) {
+                    closeModal();
+                    await fetchWorkflowTasks();
+                    renderTasks();
+                    showToast('Task added!', 'success');
+                    if (reminder && due) scheduleReminder(title, due);
+                    return;
+                }
+            } catch (e) {
+                console.error('Task DB save failed, falling back locally:', e);
+            }
+            const tasks = loadLocalTasks();
             tasks.push({
                 id: 'task-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5),
-                title: title,
-                description: document.getElementById('task-desc-input').value.trim(),
+                title,
+                description,
                 status: 'pending',
-                priority: document.getElementById('task-priority-input').value,
-                due: due,
-                tags: tags,
-                reminder: reminder,
+                priority,
+                due,
+                tags,
+                reminder,
                 createdAt: new Date().toISOString()
             });
+            saveLocalTasks(tasks);
+            closeModal();
+            renderTasks();
+            showToast('Task added!', 'success');
         }
-        saveLocalTasks(tasks);
-        closeModal();
-        renderTasks();
-        showToast(editingTaskId ? 'Task updated!' : 'Task added!', 'success');
 
         if (reminder && due) { scheduleReminder(title, due); }
     }

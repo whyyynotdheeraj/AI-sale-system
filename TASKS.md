@@ -10,15 +10,15 @@ Work on **one small chunk at a time** (say `"C1 start karo"` or `"Do chunk C2"`)
 ## Pending Small Chunks (Incomplete Features & Polish)
 
 ### Group 1: CRM & Tasks Core Fixes
-- [ ] **C1 — Sync Backend & UI Workflow Tasks (DB Persistence):**
-  - *Problem:* `GET /api/workflow-tasks` returns `title`, `action_type`, `status: "Pending"`, while `frontend/script.js` reads `t.description || t.task_type` and checks lowercase `'completed'`. Manual tasks are only stored in `localStorage`.
+- [x] **C1 — Sync Backend & UI Workflow Tasks (DB Persistence):**
+  - *Problem:* `GET /api/workflow-tasks` returned `title`, `action_type`, `status: "Pending"`, while `frontend/script.js` read `t.description || t.task_type` and checked lowercase `'completed'`. Manual tasks were only stored in `localStorage`.
   - *Files:* `backend/main.py`, `frontend/script.js`
-  - *Done:* Fix field mapping (`title`, `action_type`, case-insensitive status), add `POST /api/workflow-tasks` and `DELETE /api/workflow-tasks/{id}`, and sync Workflows/Follow Ups UI with PostgreSQL/SQLite.
+  - *Done:* Added `POST /api/workflow-tasks`, full `PUT /api/workflow-tasks/{id}`, and `DELETE /api/workflow-tasks/{id}`, fixed field/status normalization in `frontend/script.js`, and persisted manual + AI tasks to DB.
 
-- [ ] **C2 — Edit Customer / Deal Details & Assign Rep in Inbox Right Panel:**
-  - *Problem:* Right panel fields (`Interested Product`, `Quantity`, `Budget`, `Lead Status`, `Stage`, `Assigned Agent`) are read-only labels; `PUT /customers/{id}` exists but has no UI trigger except notes/toggle.
-  - *Files:* `frontend/dashboard.html`, `frontend/script.js`
-  - *Done:* Add compact "Edit Deal" toggle + Team Member assignee dropdown in the right panel saving directly to `PUT /customers/{id}`.
+- [x] **C2 — Edit Customer / Deal Details & Assign Rep in Inbox Right Panel:**
+  - *Problem:* Right panel fields (`Interested Product`, `Quantity`, `Budget`, `Stage`, `Assigned Agent`) were read-only labels without UI save controls.
+  - *Files:* `backend/schemas.py`, `backend/main.py`, `frontend/dashboard.html`, `frontend/script.js`
+  - *Done:* Added `stage`, `assigned_agent_id`, and `assigned_agent_name` to `CustomerUpdate`/`CustomerResponse`, unified `_serialize_customer_summary`, and added inline Edit Deal form + Assigned Rep dropdown in Inbox Right Panel.
 
 - [ ] **C3 — Dynamic AI Analytics Insights (Remove Hardcoded Lists):**
   - *Problem:* `GET /api/analytics/ai-dashboard` in `backend/main.py` returns hardcoded strings for `most_common_objections`, `top_winning_reasons`, `highest_converting_channel`, and `top_product`.

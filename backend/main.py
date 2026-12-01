@@ -470,67 +470,7 @@ def delete_team_member(member_id: int, admin=Depends(get_current_admin), db: Ses
     db.commit()
     return {"status": "success"}
 
-@app.get("/customers", response_model=List[schemas.CustomerResponse])
-def get_customers(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
-    customers_list = db.query(models.Customer).filter(
-        models.Customer.company_id == admin.company_id
-    ).all()
-    res = []
-    for c in customers_list:
-        # Pick the latest active conversation for this customer
-        conv = db.query(models.Conversation).filter(
-            models.Conversation.customer_id == c.id
-        ).order_by(models.Conversation.id.desc()).first()
-
-        deal = db.query(models.Deal).filter(
-            models.Deal.customer_id == c.id
-        ).order_by(models.Deal.id.desc()).first()
-        
-        res.append({
-            "id": c.id,
-            "company_id": c.company_id,
-            "name": c.name,
-            "buyer_company_name": c.buyer_company_name,
-            "phone": c.phone,
-            "email": c.email,
-            "city": c.city,
-            "internal_notes": c.internal_notes,
-            "interested_product": deal.interested_product if deal else None,
-            "quantity": deal.quantity if deal else None,
-            "budget": deal.budget if deal else None,
-            "lead_status": calculate_lead_status(deal, c) if deal else "Cold",
-            "lead_score": deal.lead_score if deal else 10,
-            "ai_summary": deal.ai_summary if deal else None,
-            "channel": conv.channel if conv else "Website",
-            "status": conv.status if conv else "New",
-            "unread": conv.unread if conv else False,
-            "last_message_time": conv.last_message_time if conv else "",
-            "last_message_text": conv.last_message_text if conv else None,
-            "is_ai_managed": conv.is_ai_managed if conv else True,
-            "simulation_stage": conv.simulation_stage if conv else 0
-        })
-    
-    # Sort conversations by last_message_time descending
-    res.sort(key=lambda x: x["last_message_time"] or "", reverse=True)
-    return res
-
-@app.get("/customers/{customer_id}", response_model=schemas.CustomerResponse)
-def get_customer(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
-    c = db.query(models.Customer).filter(
-        models.Customer.id == customer_id,
-        models.Customer.company_id == admin.company_id
-    ).first()
-    if not c:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    
-    conv = db.query(models.Conversation).filter(
-        models.Conversation.customer_id == c.id
-    ).order_by(models.Conversation.id.desc()).first()
-
-    deal = db.query(models.Deal).filter(
-        models.Deal.customer_id == c.id
-    ).order_by(models.Deal.id.desc()).first()
-
+def _serialize_customer_summary(c: models.Customer, deal, conv) -> dict:
     return {
         "id": c.id,
         "company_id": c.company_id,
@@ -543,17 +483,56 @@ def get_customer(customer_id: int, admin=Depends(get_current_admin), db: Session
         "interested_product": deal.interested_product if deal else None,
         "quantity": deal.quantity if deal else None,
         "budget": deal.budget if deal else None,
+        "stage": (deal.stage if deal and deal.stage else "New Inquiry"),
         "lead_status": calculate_lead_status(deal, c) if deal else "Cold",
         "lead_score": deal.lead_score if deal else 10,
         "ai_summary": deal.ai_summary if deal else None,
         "channel": conv.channel if conv else "Website",
         "status": conv.status if conv else "New",
         "unread": conv.unread if conv else False,
-        "last_message_time": conv.last_message_time if conv else None,
+        "last_message_time": conv.last_message_time if conv else "",
         "last_message_text": conv.last_message_text if conv else None,
         "is_ai_managed": conv.is_ai_managed if conv else True,
-        "simulation_stage": conv.simulation_stage if conv else 0
+        "simulation_stage": conv.simulation_stage if conv else 0,
+        "assigned_agent_id": conv.assigned_agent_id if conv else None,
+        "assigned_agent_name": (conv.assigned_agent.name if conv and conv.assigned_agent else None),
     }
+
+@app.get("/customers", response_model=List[schemas.CustomerResponse])
+def get_customers(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    customers_list = db.query(models.Customer).filter(
+        models.Customer.company_id == admin.company_id
+    ).all()
+    res = []
+    for c in customers_list:
+        conv = db.query(models.Conversation).filter(
+            models.Conversation.customer_id == c.id
+        ).order_by(models.Conversation.id.desc()).first()
+        deal = db.query(models.Deal).filter(
+            models.Deal.customer_id == c.id
+        ).order_by(models.Deal.id.desc()).first()
+        res.append(_serialize_customer_summary(c, deal, conv))
+
+    res.sort(key=lambda x: x["last_message_time"] or "", reverse=True)
+    return res
+
+@app.get("/customers/{customer_id}", response_model=schemas.CustomerResponse)
+def get_customer(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    c = db.query(models.Customer).filter(
+        models.Customer.id == customer_id,
+        models.Customer.company_id == admin.company_id
+    ).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    conv = db.query(models.Conversation).filter(
+        models.Conversation.customer_id == c.id
+    ).order_by(models.Conversation.id.desc()).first()
+    deal = db.query(models.Deal).filter(
+        models.Deal.customer_id == c.id
+    ).order_by(models.Deal.id.desc()).first()
+
+    return _serialize_customer_summary(c, deal, conv)
 
 @app.post("/customers", response_model=schemas.CustomerResponse)
 def create_customer(cust_in: schemas.CustomerCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -615,20 +594,33 @@ def update_customer(customer_id: int, update_data: schemas.CustomerUpdate, admin
     if update_data.internal_notes is not None: c.internal_notes = update_data.internal_notes
 
     deal = db.query(models.Deal).filter(models.Deal.customer_id == c.id).order_by(models.Deal.id.desc()).first()
-    if not deal and any(v is not None for v in (update_data.interested_product, update_data.quantity, update_data.budget, update_data.ai_summary)):
-        deal = models.Deal(company_id=admin.company_id, customer_id=c.id, stage="New Inquiry")
+    if not deal and any(v is not None for v in (update_data.interested_product, update_data.quantity, update_data.budget, update_data.stage, update_data.ai_summary)):
+        deal = models.Deal(company_id=admin.company_id, customer_id=c.id, stage=update_data.stage or "New Inquiry")
         db.add(deal)
     if deal:
         if update_data.interested_product is not None: deal.interested_product = update_data.interested_product
         if update_data.quantity is not None: deal.quantity = update_data.quantity
         if update_data.budget is not None: deal.budget = update_data.budget
+        if update_data.stage is not None: deal.stage = update_data.stage
         if update_data.ai_summary is not None: deal.ai_summary = update_data.ai_summary
         deal.lead_score = calculate_lead_score(deal, c)
 
-    if update_data.is_ai_managed is not None:
+    if update_data.is_ai_managed is not None or update_data.assigned_agent_id is not None:
         conv = db.query(models.Conversation).filter(models.Conversation.customer_id == c.id).order_by(models.Conversation.id.desc()).first()
         if conv:
-            conv.is_ai_managed = update_data.is_ai_managed
+            if update_data.is_ai_managed is not None:
+                conv.is_ai_managed = update_data.is_ai_managed
+            if update_data.assigned_agent_id is not None:
+                if update_data.assigned_agent_id <= 0:
+                    conv.assigned_agent_id = None
+                else:
+                    member = db.query(models.TeamMember).filter(
+                        models.TeamMember.id == update_data.assigned_agent_id,
+                        models.TeamMember.company_id == admin.company_id
+                    ).first()
+                    if not member:
+                        raise HTTPException(status_code=404, detail="Team member not found")
+                    conv.assigned_agent_id = member.id
     
     db.commit()
     db.refresh(c)
@@ -1165,6 +1157,20 @@ async def upload_knowledge_document(file: UploadFile = File(...), admin=Depends(
         result["chunks_created"] = result["chunks_indexed"]
     return result
 
+def _serialize_workflow_task(t: models.WorkflowTask, customer_name: str = "General") -> dict:
+    return {
+        "id": t.id,
+        "customer_id": t.customer_id,
+        "customer_name": customer_name,
+        "deal_id": t.deal_id,
+        "title": t.title,
+        "action_type": t.action_type,
+        "due_date": t.due_date,
+        "status": t.status,
+        "notes": t.notes,
+        "created_at": t.created_at
+    }
+
 @app.get("/api/workflow-tasks")
 def get_workflow_tasks(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     tasks = db.query(models.WorkflowTask).filter(
@@ -1174,21 +1180,42 @@ def get_workflow_tasks(admin=Depends(get_current_admin), db: Session = Depends(g
         c.id: c.name
         for c in db.query(models.Customer).filter(models.Customer.company_id == admin.company_id).all()
     }
-    return [
-        {
-            "id": t.id,
-            "customer_id": t.customer_id,
-            "customer_name": cust_map.get(t.customer_id, "General"),
-            "deal_id": t.deal_id,
-            "title": t.title,
-            "action_type": t.action_type,
-            "due_date": t.due_date,
-            "status": t.status,
-            "notes": t.notes,
-            "created_at": t.created_at
-        }
-        for t in tasks
-    ]
+    return [_serialize_workflow_task(t, cust_map.get(t.customer_id, "General")) for t in tasks]
+
+@app.post("/api/workflow-tasks")
+def create_workflow_task(payload: dict, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    title = (payload.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Task title is required")
+
+    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
+    customer_id = payload.get("customer_id") or 0
+    customer_name = "General"
+    if customer_id:
+        cust = db.query(models.Customer).filter(
+            models.Customer.id == int(customer_id),
+            models.Customer.company_id == admin.company_id
+        ).first()
+        if cust:
+            customer_name = cust.name
+        else:
+            customer_id = 0
+
+    task = models.WorkflowTask(
+        company_id=admin.company_id,
+        customer_id=customer_id,
+        deal_id=payload.get("deal_id"),
+        title=title,
+        action_type=payload.get("action_type") or "medium",
+        due_date=payload.get("due_date"),
+        status=payload.get("status") or "pending",
+        notes=payload.get("notes") or "",
+        created_at=now_iso,
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    return _serialize_workflow_task(task, customer_name)
 
 @app.put("/api/workflow-tasks/{task_id}")
 def update_workflow_task_status(task_id: int, payload: dict, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -1198,10 +1225,24 @@ def update_workflow_task_status(task_id: int, payload: dict, admin=Depends(get_c
     ).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if "status" in payload:
-        task.status = payload["status"]
+    for field in ("title", "action_type", "due_date", "status", "notes"):
+        if field in payload and payload[field] is not None:
+            setattr(task, field, payload[field])
     db.commit()
-    return {"status": "success", "task_status": task.status}
+    db.refresh(task)
+    return _serialize_workflow_task(task)
+
+@app.delete("/api/workflow-tasks/{task_id}")
+def delete_workflow_task(task_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    task = db.query(models.WorkflowTask).filter(
+        models.WorkflowTask.id == task_id,
+        models.WorkflowTask.company_id == admin.company_id
+    ).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    db.delete(task)
+    db.commit()
+    return {"status": "success"}
 
 @app.get("/api/conversations/{conv_id}/ai-insights", response_model=schemas.AIInsightsResponse)
 def get_ai_insights(conv_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
