@@ -11,8 +11,8 @@
     <!-- FontAwesome for Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Custom Style with Cache Buster -->
-    <link rel="stylesheet" href="style.css?v=20261024_classic">
-    <!-- Apply saved theme instantly to prevent flash -->
+    <link rel="stylesheet" href="style.css?v=20261201_v3">
+    <!-- Apply saved theme, color & font-size instantly to prevent flash -->
     <script>
         (function() {
             var t = localStorage.getItem('ai-sales-os-theme') || 'light';
@@ -20,6 +20,12 @@
                 t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             }
             document.documentElement.setAttribute('data-theme', t);
+            var fs = localStorage.getItem('ai-sales-os-font-size') || 'medium';
+            document.documentElement.setAttribute('data-font-size', fs);
+            var pc = localStorage.getItem('ai-sales-os-primary-color');
+            if (pc) {
+                document.documentElement.style.setProperty('--color-primary', pc);
+            }
         })();
     </script>
 </head>
@@ -71,7 +77,7 @@
                     <a href="#" class="menu-item" id="menu-workflows">
                         <i class="fa-solid fa-sitemap"></i>
                         <span>Workflows</span>
-                        <span class="badge" id="sidebar-workflow-count" style="background: linear-gradient(135deg, #f59e0b, #ef4444);">AI</span>
+                        <span class="badge" id="sidebar-workflow-count" style="background: linear-gradient(135deg, var(--color-primary), var(--color-accent));">AI</span>
                     </a>
                 </div>
 
@@ -81,7 +87,7 @@
                         <i class="fa-solid fa-layer-group"></i>
                         <span>All Channels</span>
                     </a>
-                    <a href="#" class="menu-item channel-item" id="channel-website" data-channel="Website Chat">
+                    <a href="#" class="menu-item channel-item" id="channel-website" data-channel="Website">
                         <i class="fa-solid fa-comments text-website"></i>
                         <span>Website Chat</span>
                     </a>
@@ -139,14 +145,23 @@
                             <span class="ai-status-sub">24/7 Autopilot</span>
                         </div>
                     </div>
-                    <div class="nav-icon-btn">
+                    <div class="nav-icon-btn" id="notif-bell-btn" title="Unread Notifications">
                         <i class="fa-solid fa-bell"></i>
-                        <span class="notification-dot"></span>
+                        <span class="notification-dot" id="notif-dot" style="display: none;"></span>
+                    </div>
+                    <div class="notif-dropdown" id="notif-dropdown">
+                        <div class="notif-dropdown-header">
+                            <span>Notifications</span>
+                            <button type="button" class="btn-icon-xs" id="notif-view-unread">Filter Unread</button>
+                        </div>
+                        <div id="notif-dropdown-list">
+                            <div class="notif-dropdown-item" style="color: var(--text-muted);">No new notifications</div>
+                        </div>
                     </div>
                     <div class="user-profile" id="user-profile-btn" style="cursor: pointer;">
-                        <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=100" alt="User Profile" class="avatar" id="navbar-avatar">
+                        <img src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2280%22%20height%3D%2280%22%20viewBox%3D%220%200%2080%2080%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%234f46e5%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%2306b6d4%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2280%22%20height%3D%2280%22%20rx%3D%2240%22%20fill%3D%22url(%23g)%22%2F%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2254%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20fill%3D%22%23ffffff%22%20font-family%3D%22Inter%2CArial%2Csans-serif%22%20font-size%3D%2234%22%20font-weight%3D%22700%22%3EA%3C%2Ftext%3E%3C%2Fsvg%3E" alt="User Profile" class="avatar" id="navbar-avatar">
                         <div class="user-info">
-                            <span class="username" id="navbar-username">Sarah Connor</span>
+                            <span class="username" id="navbar-username">Admin</span>
                             <span class="role" id="navbar-role">Admin</span>
                         </div>
                     </div>
@@ -254,11 +269,12 @@
                     <!-- Chat Footer / Input area -->
                     <form class="chat-input-area" id="chat-form">
                         <div class="input-actions-left">
-                            <button type="button" class="action-btn" title="Add attachment"><i class="fa-solid fa-paperclip"></i></button>
+                            <input type="file" id="chat-attachment-input" style="display: none;" accept=".txt,.csv,.pdf,.png,.jpg,.jpeg">
+                            <button type="button" class="action-btn" id="chat-attach-btn" title="Attach file"><i class="fa-solid fa-paperclip"></i></button>
                         </div>
                         <input type="text" id="chat-input" placeholder="Type a message to simulate customer..." autocomplete="off">
                         <div class="input-actions-right">
-                            <button type="button" class="action-btn" title="Voice Input"><i class="fa-solid fa-microphone"></i></button>
+                            <button type="button" class="action-btn" id="chat-voice-btn" title="Voice Input"><i class="fa-solid fa-microphone"></i></button>
                             <button type="submit" class="send-btn" id="send-button">
                                 <span class="send-icon"><i class="fa-solid fa-paper-plane"></i></span>
                             </button>
@@ -428,7 +444,7 @@
                         <div class="settings-section">
                             <h3 class="settings-section-title">Business Information</h3>
                             <div class="form-group" style="text-align: center; margin-bottom: 24px;">
-                                <div style="margin: 0 auto 12px; width: 100px; height: 100px; border-radius: 8px; border: 2px dashed var(--border-color); display: flex; align-items: center; justify-content: center; overflow: hidden; background: #f8fafc;" id="business-logo-preview">
+                                <div style="margin: 0 auto 12px; width: 100px; height: 100px; border-radius: 8px; border: 2px dashed var(--border-color); display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg-input);" id="business-logo-preview">
                                     <i class="fa-solid fa-building" style="font-size: 32px; color: var(--text-muted);" id="business-logo-icon"></i>
                                     <img id="business-logo-img" style="display: none; width: 100%; height: 100%; object-fit: contain;">
                                 </div>
@@ -663,13 +679,13 @@
                         <div class="settings-section">
                             <h3 class="settings-section-title">Primary Color</h3>
                             <div class="color-swatches" id="color-swatches-container">
-                                <div class="color-swatch active" style="background-color: #6366f1;" data-color="#6366f1"></div>
-                                <div class="color-swatch" style="background-color: #3b82f6;" data-color="#3b82f6"></div>
+                                <div class="color-swatch active" style="background-color: #4f46e5;" data-color="#4f46e5"></div>
+                                <div class="color-swatch" style="background-color: #6366f1;" data-color="#6366f1"></div>
+                                <div class="color-swatch" style="background-color: #0ea5e9;" data-color="#0ea5e9"></div>
                                 <div class="color-swatch" style="background-color: #10b981;" data-color="#10b981"></div>
                                 <div class="color-swatch" style="background-color: #f59e0b;" data-color="#f59e0b"></div>
                                 <div class="color-swatch" style="background-color: #ef4444;" data-color="#ef4444"></div>
-                                <div class="color-swatch" style="background-color: #d946ef;" data-color="#d946ef"></div>
-                                <input type="color" id="custom-color-picker" class="custom-color-input" title="Choose Custom Color" value="#6366f1">
+                                <input type="color" id="custom-color-picker" class="custom-color-input" title="Choose Custom Color" value="#4f46e5">
                             </div>
                         </div>
                         <div class="settings-section">
@@ -911,7 +927,7 @@
                 </div>
 
                 <!-- Add/Edit Task Modal (inline) -->
-                <div id="task-modal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: none; align-items: center; justify-content: center;">
+                <div id="task-modal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center;">
                     <div style="background: var(--bg-card, #fff); border-radius: 16px; padding: 28px; width: 480px; max-width: 90vw; box-shadow: 0 20px 60px rgba(0,0,0,0.3); border: 1px solid var(--border-color);">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                             <h3 id="task-modal-title" style="margin: 0; font-size: 1.1rem; font-weight: 700; color: var(--text-main);">Add New Task</h3>
@@ -945,6 +961,62 @@
                             </div>
                             <button id="task-save-btn" style="padding: 10px; background: var(--color-primary); color: #fff; border: none; border-radius: 10px; font-weight: 700; font-size: 0.9rem; cursor: pointer; margin-top: 4px;">Save Task</button>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CUSTOMERS DIRECTORY PAGE -->
+            <div id="customers-page" style="display: none; flex-direction: column; gap: 20px; padding: 24px; overflow-y: auto;">
+                <div class="directory-page-header">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <button class="btn-icon" id="customers-back-btn" title="Back to Inbox"><i class="fa-solid fa-arrow-left"></i></button>
+                        <h2 style="font-size: 22px; font-weight: 700; color: var(--text-main); margin: 0;">Customers Directory</h2>
+                    </div>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <input type="search" id="directory-search" class="form-input" placeholder="Filter customers..." style="width: 240px;">
+                        <button class="btn-primary btn-sm" id="add-lead-btn"><i class="fa-solid fa-user-plus"></i> Add Lead</button>
+                    </div>
+                </div>
+                <div class="directory-card" style="overflow-x: auto;">
+                    <table class="team-table">
+                        <thead>
+                            <tr>
+                                <th>Customer</th>
+                                <th>Company</th>
+                                <th>Channel</th>
+                                <th>Product</th>
+                                <th>Budget</th>
+                                <th>Score</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="customers-directory-tbody">
+                            <tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--text-muted);">Loading customers...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- PRODUCTS & CATALOG KNOWLEDGE PAGE -->
+            <div id="products-page" style="display: none; flex-direction: column; gap: 20px; padding: 24px; overflow-y: auto;">
+                <div class="directory-page-header">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <button class="btn-icon" id="products-back-btn" title="Back to Inbox"><i class="fa-solid fa-arrow-left"></i></button>
+                        <h2 style="font-size: 22px; font-weight: 700; color: var(--text-main); margin: 0;">Products & Catalog Brain</h2>
+                    </div>
+                    <button class="btn-primary btn-sm" id="products-goto-brain-btn"><i class="fa-solid fa-sliders"></i> Edit Commercial Rules</button>
+                </div>
+                <div class="directory-card" id="products-brain-summary">
+                    <div style="color: var(--text-muted); font-size: 0.9rem;">Loading catalog summary and commercial rules...</div>
+                </div>
+                <div class="directory-card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+                        <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-main);">Indexed Catalog & Knowledge Chunks</h3>
+                        <button class="btn-secondary btn-sm" id="products-refresh-btn"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
+                    </div>
+                    <div class="knowledge-grid" id="products-knowledge-grid">
+                        <div style="color: var(--text-muted); font-size: 0.85rem;">Loading indexed documents...</div>
                     </div>
                 </div>
             </div>
@@ -1063,6 +1135,65 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261024_classic"></script>
+    <!-- New Lead Modal -->
+    <div class="modal-overlay" id="new-lead-modal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 style="font-size: 18px; font-weight: 600;">Add New Lead</h3>
+                <button class="modal-close" id="new-lead-modal-close"><i class="fa-solid fa-times"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label">Customer Name</label>
+                    <input type="text" class="form-input" id="new-lead-name" placeholder="e.g. Aarav Patel" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Company Name</label>
+                    <input type="text" class="form-input" id="new-lead-company" placeholder="e.g. Patel Textiles">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="form-group">
+                        <label class="form-label">Email</label>
+                        <input type="email" class="form-input" id="new-lead-email" placeholder="email@company.com">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Phone</label>
+                        <input type="text" class="form-input" id="new-lead-phone" placeholder="+91 98...">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="form-group">
+                        <label class="form-label">City</label>
+                        <input type="text" class="form-input" id="new-lead-city" placeholder="Surat">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Channel</label>
+                        <select class="form-select" id="new-lead-channel">
+                            <option value="WhatsApp">WhatsApp</option>
+                            <option value="Website">Website Chat</option>
+                            <option value="Email">Email</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px;">
+                    <div class="form-group">
+                        <label class="form-label">Interested Product</label>
+                        <input type="text" class="form-input" id="new-lead-product" placeholder="Kurti Set">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Qty</label>
+                        <input type="number" class="form-input" id="new-lead-qty" placeholder="200">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Budget</label>
+                        <input type="number" class="form-input" id="new-lead-budget" placeholder="50000">
+                    </div>
+                </div>
+                <button class="btn-primary" id="save-new-lead-btn" style="width: 100%; margin-top: 8px;">Create Lead</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js?v=20261201_v3"></script>
 </body>
 </html>

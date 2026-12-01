@@ -70,6 +70,19 @@ class CustomerBase(BaseModel):
     city: Optional[str] = None
     internal_notes: Optional[str] = None
 
+class CustomerCreate(BaseModel):
+    name: str
+    buyer_company_name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    city: Optional[str] = None
+    channel: Optional[str] = "Website"
+    interested_product: Optional[str] = None
+    quantity: Optional[int] = None
+    budget: Optional[float] = None
+    internal_notes: Optional[str] = None
+
+
 class CustomerUpdate(BaseModel):
     name: Optional[str] = None
     buyer_company_name: Optional[str] = None
@@ -84,6 +97,7 @@ class CustomerUpdate(BaseModel):
     lead_status: Optional[str] = None
     lead_score: Optional[int] = None
     ai_summary: Optional[str] = None
+    is_ai_managed: Optional[bool] = None
 
 class CustomerResponse(CustomerBase):
     id: int
@@ -125,6 +139,9 @@ class AdminResponse(AdminBase):
     id: int
     company_id: int
     username: str
+    company_name: Optional[str] = None
+    business_address: Optional[str] = None
+    profile_photo: Optional[str] = None
     class Config:
         from_attributes = True
 
@@ -134,6 +151,9 @@ class AdminUpdate(BaseModel):
     phone: Optional[str] = None
     password: Optional[str] = None  # New password if user wants to change
     username: Optional[str] = None
+    company_name: Optional[str] = None
+    business_address: Optional[str] = None
+    profile_photo: Optional[str] = None
 
 # ── Settings Schemas ──────────────────────────────────────────
 
@@ -235,6 +255,7 @@ class SignupRequest(BaseModel):
     password: str
     name: str
     company_name: str
+    email: Optional[str] = None
 
 class ForgotPasswordRequest(BaseModel):
     email: str

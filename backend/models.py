@@ -27,6 +27,8 @@ class Admin(Base):
     phone = Column(String, nullable=True)
     role = Column(String, default="Admin")
     session_token = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    profile_photo = Column(Text, nullable=True)
 
     company = relationship("Company", back_populates="admins")
 

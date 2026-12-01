@@ -13,17 +13,18 @@
     
     <style>
         :root {
-            --primary: #6366f1;
-            --primary-hover: #4f46e5;
-            --secondary: #1e293b;
-            --bg-body: #f8fafc;
+            --primary: #4f46e5;
+            --primary-hover: #4338ca;
+            --accent: #0ea5e9;
+            --secondary: #0f172a;
+            --bg-body: #eef2f7;
             --bg-card: #ffffff;
             --text-main: #0f172a;
             --text-muted: #64748b;
             --border: #e2e8f0;
             --radius-md: 12px;
             --radius-lg: 24px;
-            --shadow-md: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+            --shadow-md: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.05);
         }
 
         * {
@@ -120,7 +121,7 @@
         }
 
         .hero h1 span {
-            background: linear-gradient(135deg, var(--primary), #a855f7);
+            background: linear-gradient(135deg, var(--primary), var(--accent));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
         }
@@ -139,7 +140,7 @@
         }
 
         .btn-primary-lg {
-            background: var(--primary);
+            background: linear-gradient(135deg, var(--primary), var(--accent));
             color: white;
             padding: 16px 32px;
             border-radius: 12px;
@@ -231,7 +232,7 @@
         .feature-icon {
             width: 56px;
             height: 56px;
-            background: rgba(99, 102, 241, 0.1);
+            background: linear-gradient(135deg, rgba(79, 70, 229, 0.12), rgba(14, 165, 233, 0.12));
             color: var(--primary);
             border-radius: 16px;
             display: flex;

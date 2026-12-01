@@ -29,31 +29,68 @@ def _exec(conn, stmt: str, label: str = ""):
         logger.debug(f"[AutoMigrate] ⚠️  Skipped (already exists?): {label or stmt[:80]} — {e}")
 
 
+def _add_column_if_missing(conn, is_sqlite: bool, table: str, col: str, definition: str):
+    if is_sqlite:
+        try:
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+            if col in existing:
+                return
+            clean_def = definition
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {clean_def};"))
+            logger.info(f"[AutoMigrate] Added {table}.{col} (SQLite)")
+        except Exception as e:
+            logger.debug(f"[AutoMigrate] Skipped {table}.{col}: {e}")
+    else:
+        _exec(conn, f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {definition};", f"{table}.{col}")
+
+
 # ──────────────────────────────────────────────────────────────
 # MAIN ENTRY POINT
 # ──────────────────────────────────────────────────────────────
 def run_auto_migrations(engine):
     logger.info("[AutoMigrate] ─── Starting comprehensive schema migration ───")
+    is_sqlite = engine.dialect.name == "sqlite"
+    pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
 
     with engine.begin() as conn:
+
+        # Fix legacy SQLite tables mistakenly created with Postgres 'SERIAL PRIMARY KEY'
+        # (in SQLite, SERIAL PRIMARY KEY does not auto-increment rowid, leaving id=NULL on INSERT)
+        if is_sqlite:
+            legacy_tables = conn.execute(
+                text("SELECT name, sql FROM sqlite_master WHERE type='table'")
+            ).fetchall()
+            broken_tables = [name for name, sql in legacy_tables if sql and "SERIAL PRIMARY KEY" in sql.upper()]
+            if broken_tables:
+                conn.execute(text("PRAGMA foreign_keys = OFF;"))
+                for tbl in broken_tables:
+                    try:
+                        conn.execute(text(f"DELETE FROM {tbl} WHERE id IS NULL;"))
+                        count = conn.execute(text(f"SELECT COUNT(*) FROM {tbl};")).scalar() or 0
+                        if count == 0:
+                            conn.execute(text(f"DROP TABLE IF EXISTS {tbl};"))
+                            logger.warning(f"[AutoMigrate] Dropped broken empty SQLite table '{tbl}' (had SERIAL PRIMARY KEY)")
+                    except Exception as e:
+                        logger.warning(f"[AutoMigrate] Could not check/drop legacy table '{tbl}': {e}")
+                conn.execute(text("PRAGMA foreign_keys = ON;"))
 
         # ══════════════════════════════════════════════════════
         # SECTION 1 — ENSURE ALL TABLES EXIST
         # (CREATE TABLE IF NOT EXISTS is safe to run repeatedly)
         # ══════════════════════════════════════════════════════
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS companies (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 name VARCHAR,
                 subscription_plan VARCHAR DEFAULT 'Free',
                 created_at VARCHAR
             );
         """, "CREATE TABLE companies")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS admins (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 username VARCHAR UNIQUE,
                 password_hash VARCHAR,
@@ -67,9 +104,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE admins")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS customers (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 name VARCHAR,
                 buyer_company_name VARCHAR,
@@ -80,9 +117,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE customers")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS deals (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 customer_id INTEGER REFERENCES customers(id),
                 interested_product VARCHAR,
@@ -99,9 +136,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE deals")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS team_members (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 name VARCHAR,
                 email VARCHAR,
@@ -112,9 +149,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE team_members")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS conversations (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 customer_id INTEGER REFERENCES customers(id),
                 deal_id INTEGER REFERENCES deals(id),
                 channel VARCHAR DEFAULT 'WhatsApp',
@@ -128,9 +165,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE conversations")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS messages (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 conversation_id INTEGER REFERENCES conversations(id),
                 sender VARCHAR,
                 text TEXT,
@@ -139,9 +176,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE messages")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS settings (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER UNIQUE REFERENCES companies(id),
                 business_name VARCHAR DEFAULT 'Garment Manufacturer',
                 business_logo VARCHAR,
@@ -168,7 +205,7 @@ def run_auto_migrations(engine):
                 sound_notifications BOOLEAN DEFAULT TRUE,
                 unread_alerts BOOLEAN DEFAULT TRUE,
                 theme VARCHAR DEFAULT 'light',
-                primary_color VARCHAR DEFAULT '#6366f1',
+                primary_color VARCHAR DEFAULT '#4f46e5',
                 font_size VARCHAR DEFAULT 'medium',
                 ai_knowledge_base TEXT,
                 moq_info VARCHAR,
@@ -188,9 +225,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE settings")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS company_knowledge_chunks (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 title VARCHAR,
                 category VARCHAR DEFAULT 'General',
@@ -200,9 +237,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE company_knowledge_chunks")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS customer_memories (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 customer_id INTEGER REFERENCES customers(id),
                 key VARCHAR,
                 value TEXT,
@@ -211,9 +248,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE customer_memories")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS workflow_tasks (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 customer_id INTEGER REFERENCES customers(id),
                 deal_id INTEGER REFERENCES deals(id),
@@ -226,9 +263,9 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE workflow_tasks")
 
-        _exec(conn, """
+        _exec(conn, f"""
             CREATE TABLE IF NOT EXISTS ai_telemetry_logs (
-                id SERIAL PRIMARY KEY,
+                id {pk},
                 company_id INTEGER REFERENCES companies(id),
                 request_type VARCHAR,
                 provider VARCHAR,
@@ -251,19 +288,15 @@ def run_auto_migrations(engine):
         # — admins table —
         for col, definition in [
             ("address",       "VARCHAR"),
-            ("profile_photo", "VARCHAR"),
+            ("profile_photo", "TEXT"),
         ]:
-            _exec(conn,
-                f"ALTER TABLE admins ADD COLUMN IF NOT EXISTS {col} {definition};",
-                f"admins.{col}")
+            _add_column_if_missing(conn, is_sqlite, "admins", col, definition)
 
         # — messages table —
         for col, definition in [
             ("email_message_id", "VARCHAR"),
         ]:
-            _exec(conn,
-                f"ALTER TABLE messages ADD COLUMN IF NOT EXISTS {col} {definition};",
-                f"messages.{col}")
+            _add_column_if_missing(conn, is_sqlite, "messages", col, definition)
 
         # — deals table —
         for col, definition in [
@@ -275,9 +308,7 @@ def run_auto_migrations(engine):
             ("next_best_action",  "TEXT"),
             ("ai_summary",        "TEXT"),
         ]:
-            _exec(conn,
-                f"ALTER TABLE deals ADD COLUMN IF NOT EXISTS {col} {definition};",
-                f"deals.{col}")
+            _add_column_if_missing(conn, is_sqlite, "deals", col, definition)
 
         # — conversations table —
         for col, definition in [
@@ -287,9 +318,7 @@ def run_auto_migrations(engine):
             ("is_ai_managed",    "BOOLEAN DEFAULT TRUE"),
             ("unread",           "BOOLEAN DEFAULT FALSE"),
         ]:
-            _exec(conn,
-                f"ALTER TABLE conversations ADD COLUMN IF NOT EXISTS {col} {definition};",
-                f"conversations.{col}")
+            _add_column_if_missing(conn, is_sqlite, "conversations", col, definition)
 
         # — settings table — every column the model defines —
         settings_cols = [
@@ -337,8 +366,6 @@ def run_auto_migrations(engine):
             ("whatsapp_verify_token",    "VARCHAR"),
         ]
         for col, definition in settings_cols:
-            _exec(conn,
-                f"ALTER TABLE settings ADD COLUMN IF NOT EXISTS {col} {definition};",
-                f"settings.{col}")
+            _add_column_if_missing(conn, is_sqlite, "settings", col, definition)
 
     logger.info("[AutoMigrate] ─── Migration complete ───")

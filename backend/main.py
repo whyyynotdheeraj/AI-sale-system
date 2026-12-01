@@ -1,4 +1,5 @@
 import os
+import json
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -280,6 +281,7 @@ def signup(req: schemas.SignupRequest, response: Response, db: Session = Depends
         username=req.username,
         password_hash=hash_password(req.password),
         name=req.name,
+        email=req.email,
         role="Admin",
         session_token=token
     )
@@ -309,16 +311,63 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     response.delete_cookie("session_token")
     return {"status": "success"}
 
+@app.post("/forgot-password")
+def forgot_password(req: schemas.ForgotPasswordRequest, db: Session = Depends(get_db)):
+    admin = db.query(models.Admin).filter(models.Admin.email == req.email).first()
+    if admin:
+        logger.info(f"Auth: Password reset requested for '{admin.username}' ({req.email})")
+    return {"status": "success", "message": "If an account matches that email, password reset instructions have been sent."}
+
 @app.get("/admin/profile")
-def get_profile(admin = Depends(get_current_admin)):
+def get_profile(admin = Depends(get_current_admin), db: Session = Depends(get_db)):
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
     return {
         "id": admin.id,
         "username": admin.username,
         "name": admin.name,
         "email": admin.email,
         "phone": admin.phone,
-        "role": admin.role
+        "role": admin.role,
+        "company_name": company.name if company else None,
+        "business_address": admin.address,
+        "profile_photo": admin.profile_photo,
     }
+
+@app.put("/admin/profile")
+def update_profile(update: schemas.AdminUpdate, admin = Depends(get_current_admin), db: Session = Depends(get_db)):
+    if update.username is not None and update.username.strip() and update.username != admin.username:
+        existing = db.query(models.Admin).filter(models.Admin.username == update.username.strip()).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Username already taken")
+        admin.username = update.username.strip()
+    if update.name is not None:
+        admin.name = update.name
+    if update.email is not None:
+        admin.email = update.email
+    if update.phone is not None:
+        admin.phone = update.phone
+    if update.business_address is not None:
+        admin.address = update.business_address
+    if update.profile_photo is not None:
+        admin.profile_photo = update.profile_photo
+    if update.password:
+        admin.password_hash = hash_password(update.password)
+    if update.company_name is not None:
+        company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+        if company:
+            company.name = update.company_name
+    db.commit()
+    db.refresh(admin)
+    return get_profile(admin=admin, db=db)
+
+@app.post("/admin/logout-all")
+def logout_all_devices(response: Response, admin = Depends(get_current_admin), db: Session = Depends(get_db)):
+    db.query(models.Admin).filter(models.Admin.company_id == admin.company_id).update(
+        {models.Admin.session_token: None}, synchronize_session=False
+    )
+    db.commit()
+    response.delete_cookie("session_token")
+    return {"status": "success"}
 
 @app.get("/settings", response_model=schemas.SettingsResponse)
 def get_settings(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -333,7 +382,14 @@ def get_settings(admin=Depends(get_current_admin), db: Session = Depends(get_db)
 @app.put("/settings", response_model=schemas.SettingsResponse)
 def update_settings(update: schemas.SettingsUpdate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    if not settings:
+        settings = models.Settings(company_id=admin.company_id)
+        db.add(settings)
+        db.commit()
+        db.refresh(settings)
     for key, value in update.model_dump(exclude_unset=True).items():
+        if key in ("gmail_app_password", "whatsapp_api_key") and value == "********":
+            continue
         setattr(settings, key, value)
     db.commit()
     db.refresh(settings)
@@ -387,6 +443,32 @@ def create_team_member(member: schemas.TeamMemberCreate, admin=Depends(get_curre
     db.commit()
     db.refresh(new_member)
     return new_member
+
+@app.put("/team-members/{member_id}", response_model=schemas.TeamMemberResponse)
+def update_team_member(member_id: int, update: schemas.TeamMemberUpdate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    member = db.query(models.TeamMember).filter(
+        models.TeamMember.id == member_id,
+        models.TeamMember.company_id == admin.company_id
+    ).first()
+    if not member:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    for key, value in update.model_dump(exclude_unset=True).items():
+        setattr(member, key, value)
+    db.commit()
+    db.refresh(member)
+    return member
+
+@app.delete("/team-members/{member_id}")
+def delete_team_member(member_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    member = db.query(models.TeamMember).filter(
+        models.TeamMember.id == member_id,
+        models.TeamMember.company_id == admin.company_id
+    ).first()
+    if not member:
+        raise HTTPException(status_code=404, detail="Team member not found")
+    db.delete(member)
+    db.commit()
+    return {"status": "success"}
 
 @app.get("/customers", response_model=List[schemas.CustomerResponse])
 def get_customers(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -473,6 +555,49 @@ def get_customer(customer_id: int, admin=Depends(get_current_admin), db: Session
         "simulation_stage": conv.simulation_stage if conv else 0
     }
 
+@app.post("/customers", response_model=schemas.CustomerResponse)
+def create_customer(cust_in: schemas.CustomerCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    c = models.Customer(
+        company_id=admin.company_id,
+        name=cust_in.name,
+        buyer_company_name=cust_in.buyer_company_name,
+        phone=cust_in.phone,
+        email=cust_in.email,
+        city=cust_in.city,
+        internal_notes=cust_in.internal_notes
+    )
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+
+    deal = models.Deal(
+        company_id=admin.company_id,
+        customer_id=c.id,
+        interested_product=cust_in.interested_product,
+        quantity=cust_in.quantity,
+        budget=cust_in.budget,
+        stage="New Inquiry"
+    )
+    deal.lead_score = calculate_lead_score(deal, c)
+    db.add(deal)
+    db.commit()
+    db.refresh(deal)
+
+    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
+    conv = models.Conversation(
+        customer_id=c.id,
+        deal_id=deal.id,
+        channel=cust_in.channel or "Website",
+        status="New",
+        unread=False,
+        is_ai_managed=True,
+        last_message_time=now_iso,
+        last_message_text="Lead created"
+    )
+    db.add(conv)
+    db.commit()
+    return get_customer(c.id, admin=admin, db=db)
+
 @app.put("/customers/{customer_id}", response_model=schemas.CustomerResponse)
 def update_customer(customer_id: int, update_data: schemas.CustomerUpdate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     c = db.query(models.Customer).filter(
@@ -489,19 +614,46 @@ def update_customer(customer_id: int, update_data: schemas.CustomerUpdate, admin
     if update_data.city is not None: c.city = update_data.city
     if update_data.internal_notes is not None: c.internal_notes = update_data.internal_notes
 
-    deal = c.deals[0] if c.deals else None
+    deal = db.query(models.Deal).filter(models.Deal.customer_id == c.id).order_by(models.Deal.id.desc()).first()
+    if not deal and any(v is not None for v in (update_data.interested_product, update_data.quantity, update_data.budget, update_data.ai_summary)):
+        deal = models.Deal(company_id=admin.company_id, customer_id=c.id, stage="New Inquiry")
+        db.add(deal)
     if deal:
         if update_data.interested_product is not None: deal.interested_product = update_data.interested_product
         if update_data.quantity is not None: deal.quantity = update_data.quantity
         if update_data.budget is not None: deal.budget = update_data.budget
         if update_data.ai_summary is not None: deal.ai_summary = update_data.ai_summary
         deal.lead_score = calculate_lead_score(deal, c)
+
+    if update_data.is_ai_managed is not None:
+        conv = db.query(models.Conversation).filter(models.Conversation.customer_id == c.id).order_by(models.Conversation.id.desc()).first()
+        if conv:
+            conv.is_ai_managed = update_data.is_ai_managed
     
     db.commit()
     db.refresh(c)
     if deal: db.refresh(deal)
     
     return get_customer(customer_id, admin=admin, db=db)
+
+@app.delete("/customers/{customer_id}")
+def delete_customer(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    c = db.query(models.Customer).filter(
+        models.Customer.id == customer_id,
+        models.Customer.company_id == admin.company_id
+    ).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    db.query(models.CustomerLongTermMemory).filter(
+        models.CustomerLongTermMemory.customer_id == c.id
+    ).delete(synchronize_session=False)
+    db.query(models.WorkflowTask).filter(
+        models.WorkflowTask.customer_id == c.id
+    ).delete(synchronize_session=False)
+    db.delete(c)
+    db.commit()
+    return {"status": "success"}
 
 @app.get("/messages/{customer_id}", response_model=List[schemas.MessageResponse])
 def get_messages(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -526,7 +678,7 @@ def get_messages(customer_id: int, admin=Depends(get_current_admin), db: Session
     ).order_by(models.Message.id.asc()).all()
 
 @app.post("/messages")
-def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+async def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     # Verify customer belongs to this company
     customer = db.query(models.Customer).filter(
         models.Customer.id == msg_in.customer_id,
@@ -559,19 +711,29 @@ def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin)
 
     if msg_in.sender == "human":
         conv.is_ai_managed = False
+        conv.status = "Replied"
         if not msg_in.simulation_mode:
-            if conv.channel == "Email":
+            if conv.channel == "Email" and customer.email:
                 subject = "Re: Inquiry"
                 if conv.deal and conv.deal.interested_product:
                     subject = f"Re: {conv.deal.interested_product}"
                 success = email_service.send_email(db, admin.company_id, customer.email, subject, msg_in.text)
                 if not success:
                     logger.error(f"[Email] Failed to send manual reply to {customer.email}")
-            elif conv.channel == "WhatsApp":
+            elif conv.channel == "WhatsApp" and customer.phone:
                 settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
                 if settings:
                     from .integrations.whatsapp.service import whatsapp_service
                     whatsapp_service.send_whatsapp_message(db, settings, customer.phone, msg_in.text)
+            elif conv.channel == "Website":
+                await manager.send_to_customer(customer.id, {
+                    "type": "new_message",
+                    "message": {
+                        "sender": "human",
+                        "text": msg_in.text,
+                        "timestamp": msg_in.timestamp
+                    }
+                })
     elif msg_in.sender == "customer" and conv.is_ai_managed:
         settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
         if settings and settings.ai_enabled:
@@ -592,20 +754,29 @@ def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin)
                 conv.last_message_text = reply_text
                 conv.last_message_time = iso_time
                 ai_reply_to_return = {
-                    "id": 0,  # temporary id since commit happens later
+                    "id": 0,  # updated after commit
                     "sender": "ai",
                     "text": reply_text,
                     "timestamp": iso_time
                 }
                 
-                # If we are NOT in simulation, send the actual email or WhatsApp!
+                # If we are NOT in simulation, send the actual email, WhatsApp, or website WS message
                 if not msg_in.simulation_mode:
-                    if conv.channel == "Email":
+                    if conv.channel == "Email" and customer.email:
                         subject = f"Re: {conv.deal.interested_product}" if (conv.deal and conv.deal.interested_product) else "Re: Inquiry"
                         email_service.send_email(db, admin.company_id, customer.email, subject, reply_text)
-                    elif conv.channel == "WhatsApp":
+                    elif conv.channel == "WhatsApp" and customer.phone:
                         from .integrations.whatsapp.service import whatsapp_service
                         whatsapp_service.send_whatsapp_message(db, settings, customer.phone, reply_text)
+                    elif conv.channel == "Website":
+                        await manager.send_to_customer(customer.id, {
+                            "type": "new_message",
+                            "message": {
+                                "sender": "ai",
+                                "text": reply_text,
+                                "timestamp": iso_time
+                            }
+                        })
             else:
                 # Option B: Draft mode
                 ai_draft = models.Message(
@@ -624,10 +795,10 @@ def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin)
                 }
     
     db.commit()
+    db.refresh(new_msg)
     
     # If we created a reply, retrieve its database ID
     if ai_reply_to_return:
-        # Find the message we just added
         db_msg = db.query(models.Message).filter(
             models.Message.conversation_id == conv.id,
             models.Message.sender == ai_reply_to_return["sender"]
@@ -635,7 +806,16 @@ def send_message(msg_in: schemas.MessageCreate, admin=Depends(get_current_admin)
         if db_msg:
             ai_reply_to_return["id"] = db_msg.id
 
-    return {"status": "success", "ai_reply": ai_reply_to_return}
+    return {
+        "status": "success",
+        "message": {
+            "id": new_msg.id,
+            "sender": new_msg.sender,
+            "text": new_msg.text,
+            "timestamp": new_msg.timestamp
+        },
+        "ai_reply": ai_reply_to_return
+    }
 
 @app.post("/messages/{msg_id}/regenerate")
 def regenerate_draft(msg_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -669,7 +849,7 @@ def regenerate_draft(msg_id: int, admin=Depends(get_current_admin), db: Session 
     return {"status": "success", "text": reply_text}
 
 @app.post("/messages/{msg_id}/approve")
-def approve_message(msg_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+async def approve_message(msg_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     msg = db.query(models.Message).filter(models.Message.id == msg_id).first()
     if not msg or msg.sender != "ai_draft":
         raise HTTPException(status_code=404, detail="Draft not found")
@@ -679,28 +859,45 @@ def approve_message(msg_id: int, admin=Depends(get_current_admin), db: Session =
     if customer.company_id != admin.company_id:
         raise HTTPException(status_code=403, detail="Not authorized")
         
-    # Send actual email or WhatsApp message
+    # Send message on the customer's channel
     success = False
-    if conv.channel == "Email":
+    if conv.channel == "Email" and customer.email:
         subject = "Re: Inquiry"
         if conv.deal and conv.deal.interested_product:
             subject = f"Re: {conv.deal.interested_product}"
         success = email_service.send_email(db, admin.company_id, customer.email, subject, msg.text)
-    elif conv.channel == "WhatsApp":
+    elif conv.channel == "WhatsApp" and customer.phone:
         settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
-        if settings:
+        if settings and settings.whatsapp_api_key and settings.whatsapp_phone_number_id:
             from .integrations.whatsapp.service import whatsapp_service
             success = whatsapp_service.send_whatsapp_message(db, settings, customer.phone, msg.text)
+        else:
+            # In sandbox/simulation mode without live Meta API keys, still approve locally
+            success = True
+    else:
+        # Website chat or local simulation
+        success = True
+        if conv.channel == "Website":
+            await manager.send_to_customer(customer.id, {
+                "type": "new_message",
+                "message": {
+                    "id": msg.id,
+                    "sender": "ai",
+                    "text": msg.text,
+                    "timestamp": datetime.datetime.utcnow().isoformat() + "Z"
+                }
+            })
             
     if success:
         msg.sender = "ai"
         msg.timestamp = datetime.datetime.utcnow().isoformat() + "Z"
         conv.status = "Replied"
+        conv.last_message_text = msg.text[:120]
         conv.last_message_time = msg.timestamp
         db.commit()
         return {"status": "success", "message": "Message sent"}
     else:
-        raise HTTPException(status_code=500, detail="Failed to send message")
+        raise HTTPException(status_code=500, detail="Failed to send message via channel integration")
 
 @app.post("/messages/{msg_id}/discard")
 def discard_message(msg_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
@@ -728,13 +925,22 @@ def get_analytics(admin=Depends(get_current_admin), db: Session = Depends(get_db
     avg_score = int(sum(scores) / len(scores)) if scores else 0
     
     hot = warm = cold = 0
+    hot_pipeline = 0.0
+    warm_pipeline = 0.0
+    cust_map = {c.id: c for c in customers}
+
     for d in deals:
-        c = db.query(models.Customer).filter(models.Customer.id == d.customer_id).first()
+        c = cust_map.get(d.customer_id)
         if c:
             status = calculate_lead_status(d, c)
-            if status == "Hot": hot += 1
-            elif status == "Warm": warm += 1
-            else: cold += 1
+            if status == "Hot":
+                hot += 1
+                hot_pipeline += (d.budget or 0.0)
+            elif status == "Warm":
+                warm += 1
+                warm_pipeline += (d.budget or 0.0)
+            else:
+                cold += 1
     
     total_messages = 0
     msg_customer = msg_ai = msg_human = 0
@@ -753,13 +959,18 @@ def get_analytics(admin=Depends(get_current_admin), db: Session = Depends(get_db
     top_customers = []
     for c in customers:
         deal = c.deals[0] if c.deals else None
+        status_label = calculate_lead_status(deal, c) if deal else "Cold"
         top_customers.append({
+            "id": c.id,
             "name": c.name,
             "company": c.buyer_company_name or "Independent",
-            "deal_value": deal.budget if deal else 0,
-            "status": deal.stage if deal else "New"
+            "budget": deal.budget if deal and deal.budget else 0,
+            "deal_value": deal.budget if deal and deal.budget else 0,
+            "status": status_label,
+            "stage": deal.stage if deal else "New Inquiry",
+            "score": deal.lead_score if deal else 10
         })
-    top_customers.sort(key=lambda x: x["deal_value"] or 0, reverse=True)
+    top_customers.sort(key=lambda x: x["budget"] or 0, reverse=True)
     top_customers = top_customers[:5]
 
     product_interest = {}
@@ -767,35 +978,36 @@ def get_analytics(admin=Depends(get_current_admin), db: Session = Depends(get_db
         prod = d.interested_product or "General Inquiry"
         product_interest[prod] = product_interest.get(prod, 0) + 1
 
+    stage_names = ["New Inquiry", "Qualifying", "Quotation Sent", "Closed Won", "Closed Lost"]
+    funnel = [{"stage": st, "count": sum(1 for d in deals if d.stage == st)} for st in stage_names]
+
     return {
-        "kpis": {
-            "total_leads": len(customers),
+        "summary": {
+            "total_customers": len(customers),
             "total_deals": len(deals),
             "total_pipeline": total_pipeline,
+            "hot_pipeline": hot_pipeline,
+            "warm_pipeline": warm_pipeline,
             "avg_lead_score": avg_score,
             "total_messages": total_messages,
-            "ai_managed_conversations": ai_managed,
-            "human_managed_conversations": human_managed,
         },
-        "lead_status_breakdown": {
-            "Hot": hot,
-            "Warm": warm,
-            "Cold": cold
+        "lead_distribution": {
+            "hot": hot,
+            "warm": warm,
+            "cold": cold
         },
-        "message_sender_breakdown": {
-            "Customer": msg_customer,
-            "AI Agent": msg_ai,
-            "Human Agent": msg_human
+        "conversation_management": {
+            "ai_managed": ai_managed,
+            "human_managed": human_managed
         },
-        "sales_funnel": {
-            "New Inquiry": sum(1 for d in deals if d.stage == "New Inquiry"),
-            "Qualifying": sum(1 for d in deals if d.stage == "Qualifying"),
-            "Quotation Sent": sum(1 for d in deals if d.stage == "Quotation Sent"),
-            "Closed Won": sum(1 for d in deals if d.stage == "Closed Won"),
-            "Closed Lost": sum(1 for d in deals if d.stage == "Closed Lost")
+        "message_breakdown": {
+            "customer": msg_customer,
+            "ai": msg_ai,
+            "human": msg_human
         },
+        "funnel": funnel,
         "top_customers": top_customers,
-        "product_interest": product_interest
+        "products": product_interest
     }
 
 @app.get("/conversations/by-customer/{customer_id}")
@@ -881,25 +1093,100 @@ def update_company_brain(brain: schemas.CompanyBrainUpdate, admin=Depends(get_cu
     db.commit()
     return {"status": "success", "message": "Company Brain updated successfully"}
 
+@app.get("/api/knowledge-base")
+def list_knowledge_documents(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    chunks = db.query(models.CompanyKnowledgeChunk).filter(
+        models.CompanyKnowledgeChunk.company_id == admin.company_id
+    ).order_by(models.CompanyKnowledgeChunk.id.desc()).all()
+    return [
+        {
+            "id": ch.id,
+            "title": ch.title,
+            "category": ch.category,
+            "content": ch.content,
+            "source_filename": ch.source_filename,
+            "created_at": ch.created_at
+        }
+        for ch in chunks
+    ]
+
+@app.delete("/api/knowledge-base/{chunk_id}")
+def delete_knowledge_chunk(chunk_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    chunk = db.query(models.CompanyKnowledgeChunk).filter(
+        models.CompanyKnowledgeChunk.id == chunk_id,
+        models.CompanyKnowledgeChunk.company_id == admin.company_id
+    ).first()
+    if not chunk:
+        raise HTTPException(status_code=404, detail="Knowledge item not found")
+    db.delete(chunk)
+    db.commit()
+    return {"status": "success"}
+
 @app.post("/api/knowledge-base/upload")
 async def upload_knowledge_document(file: UploadFile = File(...), admin=Depends(get_current_admin), db: Session = Depends(get_db)):
     """Module 5: Upload & index catalog/policy document into RAG chunks via multipart form."""
     from .file_ingestion import DocumentIngestionEngine
-    allowed_types = ["text/plain", "text/csv", "application/pdf", "application/octet-stream"]
     content_bytes = await file.read()
-    try:
-        content_text = content_bytes.decode("utf-8", errors="replace")
-    except Exception:
-        content_text = str(content_bytes)
-    
+    content_text = ""
+    if file.filename and file.filename.lower().endswith(".pdf"):
+        try:
+            import io
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(content_bytes))
+            content_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception:
+            content_text = ""
+    if not content_text.strip():
+        content_text = content_bytes.decode("utf-8", errors="replace").replace("\x00", "")
+
     result = DocumentIngestionEngine.process_and_index_document(
         db=db,
         company_id=admin.company_id,
-        filename=file.filename,
+        filename=file.filename or "document.txt",
         content_text=content_text,
         category="Catalog/Policy"
     )
+    if "chunks_indexed" in result and "chunks_created" not in result:
+        result["chunks_created"] = result["chunks_indexed"]
     return result
+
+@app.get("/api/workflow-tasks")
+def get_workflow_tasks(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    tasks = db.query(models.WorkflowTask).filter(
+        models.WorkflowTask.company_id == admin.company_id
+    ).order_by(models.WorkflowTask.id.desc()).all()
+    cust_map = {
+        c.id: c.name
+        for c in db.query(models.Customer).filter(models.Customer.company_id == admin.company_id).all()
+    }
+    return [
+        {
+            "id": t.id,
+            "customer_id": t.customer_id,
+            "customer_name": cust_map.get(t.customer_id, "General"),
+            "deal_id": t.deal_id,
+            "title": t.title,
+            "action_type": t.action_type,
+            "due_date": t.due_date,
+            "status": t.status,
+            "notes": t.notes,
+            "created_at": t.created_at
+        }
+        for t in tasks
+    ]
+
+@app.put("/api/workflow-tasks/{task_id}")
+def update_workflow_task_status(task_id: int, payload: dict, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    task = db.query(models.WorkflowTask).filter(
+        models.WorkflowTask.id == task_id,
+        models.WorkflowTask.company_id == admin.company_id
+    ).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if "status" in payload:
+        task.status = payload["status"]
+    db.commit()
+    return {"status": "success", "task_status": task.status}
 
 @app.get("/api/conversations/{conv_id}/ai-insights", response_model=schemas.AIInsightsResponse)
 def get_ai_insights(conv_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
