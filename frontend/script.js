@@ -394,15 +394,90 @@ function setupEventListeners() {
         }
         showToast("Catalogue message drafted in chat box");
     });
-    document.getElementById('action-quotation')?.addEventListener('click', () => {
+    const quotationModal = document.getElementById('quotation-modal');
+    const quotationCloseBtn = document.getElementById('quotation-modal-close');
+    if (quotationCloseBtn) quotationCloseBtn.addEventListener('click', () => { if (quotationModal) quotationModal.style.display = 'none'; });
+    if (quotationModal) quotationModal.addEventListener('click', (e) => { if (e.target === quotationModal) quotationModal.style.display = 'none'; });
+
+    document.getElementById('action-quotation')?.addEventListener('click', async () => {
         if (!selectedCustomerId) return showToast("Please select a conversation first", "error");
-        const cust = customers.find(c => c.id === selectedCustomerId);
-        const prod = cust?.interested_product || "your selected items";
-        if (chatInput) {
-            chatInput.value = `We have prepared your custom wholesale quotation for ${prod}. Please confirm your delivery city and GST details so we can finalize the proforma invoice.`;
-            chatInput.focus();
+        try {
+            const res = await fetch(`/api/customers/${selectedCustomerId}/quotation`);
+            if (!res.ok) return showToast("Could not generate quotation", "error");
+            const q = await res.json();
+            const card = document.getElementById('quotation-preview-card');
+            if (card) {
+                const stockText = q.stock_available !== null && q.stock_available !== undefined
+                    ? `${q.stock_available} ${escapeHtml(q.unit)} in stock`
+                    : 'Custom / Made to order';
+                card.innerHTML = `
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;border-bottom:1px solid var(--border-color);padding-bottom:8px;">
+                        <div>
+                            <div style="font-weight:700;font-size:1rem;color:var(--text-main);">${escapeHtml(q.company_name)}</div>
+                            <div style="font-size:0.75rem;color:var(--text-muted);">GST: ${escapeHtml(q.gst_number)}</div>
+                        </div>
+                        <span class="tag-badge">PROFORMA QUOTE</span>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        <div><strong>Buyer:</strong> ${escapeHtml(q.customer_name)}</div>
+                        <div><strong>Product:</strong> ${escapeHtml(q.product_name)} (${escapeHtml(q.sku)})</div>
+                        <div><strong>Quantity:</strong> ${escapeHtml(String(q.quantity))} ${escapeHtml(q.unit)}</div>
+                        <div><strong>Unit Price:</strong> ${escapeHtml(q.currency)} ${Number(q.unit_price || 0).toLocaleString()}</div>
+                        <div><strong>Total:</strong> <strong style="color:var(--color-primary);">${escapeHtml(q.currency)} ${Number(q.total_amount || 0).toLocaleString()}</strong></div>
+                        <div><strong>Stock:</strong> ${stockText}</div>
+                    </div>
+                    <div style="margin-top:8px;font-size:0.78rem;color:var(--text-muted);">
+                        <div><strong>Payment:</strong> ${escapeHtml(q.payment_terms)}</div>
+                        <div><strong>Shipping:</strong> ${escapeHtml(q.shipping_policy)}</div>
+                    </div>
+                `;
+            }
+            const msgBox = document.getElementById('quotation-message-text');
+            if (msgBox) msgBox.value = q.quotation_text || '';
+            if (quotationModal) quotationModal.style.display = 'flex';
+        } catch (err) {
+            showToast("Error generating quotation slip", "error");
         }
-        showToast("Quotation message drafted in chat box");
+    });
+
+    document.getElementById('quotation-send-chat-btn')?.addEventListener('click', async function() {
+        if (!selectedCustomerId) return;
+        const text = (document.getElementById('quotation-message-text')?.value || '').trim();
+        if (!text) return showToast("Quotation message is empty", "error");
+        this.disabled = true;
+        try {
+            const res = await fetch('/messages', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    customer_id: selectedCustomerId,
+                    sender: 'human',
+                    text,
+                    timestamp: new Date().toISOString(),
+                    simulation_mode: simulationModeCheckbox.checked
+                })
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.message) appendMessage(data.message);
+                await fetchCustomers(false);
+                if (quotationModal) quotationModal.style.display = 'none';
+                showToast("Quotation sent to chat!", "success");
+            } else {
+                showToast("Failed to send quotation", "error");
+            }
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    document.getElementById('quotation-print-btn')?.addEventListener('click', () => {
+        const cardHtml = document.getElementById('quotation-preview-card')?.innerHTML || '';
+        const win = window.open('', '_blank', 'width=680,height=600');
+        if (!win) return window.print();
+        win.document.write(`<!doctype html><html><head><title>Proforma Quotation</title><style>body{font-family:Inter,Arial,sans-serif;padding:28px;color:#0f172a;}</style></head><body>${cardHtml}</body></html>`);
+        win.document.close();
+        win.print();
     });
 
     // Attachment & Voice Input buttons
@@ -1461,6 +1536,63 @@ function setModeUI(isSimMode) {
     }
 }
 
+let lowStockAlertsCache = [];
+async function fetchInventoryAlerts() {
+    try {
+        const res = await fetch('/api/inventory/alerts');
+        if (res.ok) {
+            lowStockAlertsCache = await res.json();
+            renderNotifDropdown();
+        }
+    } catch (e) {
+        console.error('Inventory alerts fetch error:', e);
+    }
+}
+
+function renderNotifDropdown() {
+    const unreadCustomers = customers.filter(c => c.unread);
+    const totalAlerts = unreadCustomers.length + lowStockAlertsCache.length;
+    const notifDot = document.getElementById('notif-dot');
+    if (notifDot) notifDot.style.display = totalAlerts > 0 ? 'block' : 'none';
+
+    const notifList = document.getElementById('notif-dropdown-list');
+    if (!notifList) return;
+    if (totalAlerts === 0) {
+        notifList.innerHTML = '<div class="notif-dropdown-item" style="color: var(--text-muted);">All caught up! No alerts.</div>';
+        return;
+    }
+
+    const msgItems = unreadCustomers.slice(0, 5).map(c => `
+        <div class="notif-dropdown-item" data-notif-cid="${c.id}">
+            <div style="font-weight: 600;">${escapeHtml(c.name)} <span style="font-size:0.72rem;color:var(--color-primary);">(${escapeHtml(c.channel)})</span></div>
+            <div style="font-size:0.76rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.last_message_text || 'New message')}</div>
+        </div>
+    `).join('');
+
+    const stockItems = lowStockAlertsCache.slice(0, 4).map(a => `
+        <div class="notif-dropdown-item" data-notif-stock="1">
+            <div style="font-weight: 600; color: #f59e0b;"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(a.status)}: ${escapeHtml(a.name)}</div>
+            <div style="font-size:0.76rem;color:var(--text-muted);">Only ${a.stock_qty} ${escapeHtml(a.unit)} left (SKU: ${escapeHtml(a.sku)})</div>
+        </div>
+    `).join('');
+
+    notifList.innerHTML = msgItems + stockItems;
+    notifList.querySelectorAll('[data-notif-cid]').forEach(el => {
+        el.addEventListener('click', () => {
+            const cid = parseInt(el.dataset.notifCid, 10);
+            document.getElementById('notif-dropdown')?.classList.remove('open');
+            if (typeof window.switchView === 'function') window.switchView('inbox');
+            selectCustomer(cid);
+        });
+    });
+    notifList.querySelectorAll('[data-notif-stock]').forEach(el => {
+        el.addEventListener('click', () => {
+            document.getElementById('notif-dropdown')?.classList.remove('open');
+            if (typeof window.switchView === 'function') window.switchView('products');
+        });
+    });
+}
+
 function updateSidebarUnreadCount() {
     const unreadCustomers = customers.filter(c => c.unread);
     const unreadTotal = unreadCustomers.length;
@@ -1474,31 +1606,8 @@ function updateSidebarUnreadCount() {
         sidebarEmailCount.style.display = emailUnread > 0 ? 'inline-block' : 'none';
     }
 
-    const notifDot = document.getElementById('notif-dot');
-    if (notifDot) {
-        notifDot.style.display = unreadTotal > 0 ? 'block' : 'none';
-    }
-    const notifList = document.getElementById('notif-dropdown-list');
-    if (notifList) {
-        if (unreadTotal === 0) {
-            notifList.innerHTML = '<div class="notif-dropdown-item" style="color: var(--text-muted);">All caught up! No unread messages.</div>';
-        } else {
-            notifList.innerHTML = unreadCustomers.slice(0, 6).map(c => `
-                <div class="notif-dropdown-item" data-notif-cid="${c.id}">
-                    <div style="font-weight: 600;">${escapeHtml(c.name)} <span style="font-size:0.72rem;color:var(--color-primary);">(${escapeHtml(c.channel)})</span></div>
-                    <div style="font-size:0.76rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(c.last_message_text || 'New message')}</div>
-                </div>
-            `).join('');
-            notifList.querySelectorAll('[data-notif-cid]').forEach(el => {
-                el.addEventListener('click', () => {
-                    const cid = parseInt(el.dataset.notifCid, 10);
-                    document.getElementById('notif-dropdown')?.classList.remove('open');
-                    if (typeof window.switchView === 'function') window.switchView('inbox');
-                    selectCustomer(cid);
-                });
-            });
-        }
-    }
+    renderNotifDropdown();
+    fetchInventoryAlerts();
 }
 
 function showTypingIndicator(show) {
@@ -2184,6 +2293,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 setTxt('inv-stat-units', (st.total_units ?? 0).toLocaleString());
                 setTxt('inv-stat-low', st.low_stock_alerts ?? 0);
                 setTxt('inv-stat-value', Number(st.total_value ?? 0).toLocaleString());
+                lowStockAlertsCache = inventoryProductsCache
+                    .filter(p => (p.stock_qty ?? 0) <= (p.low_stock_threshold ?? 10))
+                    .map(p => ({
+                        id: p.id, sku: p.sku, name: p.name, stock_qty: p.stock_qty ?? 0,
+                        status: (p.stock_qty ?? 0) <= 0 ? 'Out of Stock' : 'Low Stock', unit: p.unit || 'pcs'
+                    }));
+                renderNotifDropdown();
                 renderInventoryTable();
             }
 
@@ -2440,6 +2556,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 setVal('setting-whatsapp-phone-id', currentSettings.whatsapp_phone_number_id || '');
                 setVal('setting-whatsapp-api-key', currentSettings.whatsapp_phone_number_id ? '********' : '');
                 setVal('setting-whatsapp-verify-token', currentSettings.whatsapp_verify_token || '');
+                setVal('setting-owner-whatsapp-phone', currentSettings.owner_whatsapp_phone || '');
                 setVal('setting-instagram-account-id', currentSettings.instagram_account_id || '');
                 setVal('setting-instagram-access-token', currentSettings.instagram_account_id ? '********' : '');
                 setVal('setting-instagram-verify-token', currentSettings.instagram_verify_token || '');
@@ -2767,11 +2884,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const phoneId = document.getElementById('setting-whatsapp-phone-id').value.trim();
         const apiKey = document.getElementById('setting-whatsapp-api-key').value.trim();
         const verifyToken = document.getElementById('setting-whatsapp-verify-token').value.trim();
+        const ownerPhone = document.getElementById('setting-owner-whatsapp-phone')?.value.trim() || '';
         if (!phoneId || !apiKey) {
             showToast('Please fill in Phone Number ID and API Key.', 'error');
             return;
         }
-        const payload = { whatsapp_phone_number_id: phoneId, whatsapp_verify_token: verifyToken };
+        const payload = {
+            whatsapp_phone_number_id: phoneId,
+            whatsapp_verify_token: verifyToken,
+            owner_whatsapp_phone: ownerPhone
+        };
         if (apiKey !== '********') {
             payload.whatsapp_api_key = apiKey;
         }

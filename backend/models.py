@@ -159,6 +159,7 @@ class Settings(Base):
     whatsapp_api_key = Column(String, nullable=True)
     whatsapp_phone_number_id = Column(String, nullable=True)
     whatsapp_verify_token = Column(String, nullable=True)
+    owner_whatsapp_phone = Column(String, nullable=True)
     instagram_access_token = Column(String, nullable=True)
     instagram_account_id = Column(String, nullable=True)
     instagram_verify_token = Column(String, nullable=True)

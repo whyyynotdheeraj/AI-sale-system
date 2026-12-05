@@ -52,6 +52,22 @@ class WhatsAppService:
             logger.error("[WhatsApp] Failed to send API request: %s", e)
             return False
 
+    def _download_whatsapp_media(self, settings: models.Settings, media_id: str) -> bytes | None:
+        """Download incoming WhatsApp image bytes via Meta Graph API for Vision parsing."""
+        if not settings.whatsapp_api_key or not media_id:
+            return None
+        headers = {"Authorization": f"Bearer {settings.whatsapp_api_key.strip()}"}
+        try:
+            meta_resp = requests.get(f"https://graph.facebook.com/v18.0/{media_id}", headers=headers, timeout=10)
+            media_url = meta_resp.json().get("url") if meta_resp.status_code == 200 else None
+            if not media_url:
+                return None
+            file_resp = requests.get(media_url, headers=headers, timeout=15)
+            return file_resp.content if file_resp.status_code == 200 else None
+        except Exception as e:
+            logger.error("[WhatsApp Media] Failed to fetch media %s: %s", media_id, e)
+            return None
+
     def process_incoming_webhook(self, data: dict):
         """Parses Meta incoming Webhook payloads and routes them to customer conversations."""
         # Validate structure
@@ -90,14 +106,41 @@ class WhatsAppService:
 
                     # Parse messages
                     messages = value.get("messages", [])
+                    from ...inventory_service import is_owner_phone, handle_owner_whatsapp_command
                     for msg in messages:
                         sender_phone = msg.get("from") # E.g. "15550244123"
                         msg_type = msg.get("type")
-                        
-                        if msg_type != "text" or not sender_phone:
-                            # We only process text messages for B2B wholesale conversation logic
+                        if not sender_phone:
                             continue
-                            
+
+                        # Owner Warehouse Mode: handle registered admin's stock text or bill photo directly
+                        if settings.owner_whatsapp_phone and is_owner_phone(sender_phone, settings.owner_whatsapp_phone):
+                            reply_text = None
+                            if msg_type == "text":
+                                body_owner = (msg.get("text", {}).get("body") or "").strip()
+                                if body_owner:
+                                    reply_text = handle_owner_whatsapp_command(db, company_id, text=body_owner)
+                            elif msg_type == "image":
+                                img_obj = msg.get("image") or {}
+                                media_id = img_obj.get("id")
+                                mime_type = img_obj.get("mime_type") or "image/jpeg"
+                                caption = (img_obj.get("caption") or "").strip()
+                                img_bytes = self._download_whatsapp_media(settings, media_id) if media_id else None
+                                reply_text = handle_owner_whatsapp_command(
+                                    db,
+                                    company_id,
+                                    text=caption,
+                                    image_bytes=img_bytes,
+                                    mime_type=mime_type,
+                                )
+                            if reply_text and settings.whatsapp_api_key and settings.whatsapp_phone_number_id:
+                                self.send_whatsapp_message(db, settings, sender_phone, reply_text)
+                            continue
+
+                        if msg_type != "text":
+                            # We only process text messages for B2B customer conversations
+                            continue
+
                         body = msg.get("text", {}).get("body", "").strip()
                         if not body:
                             continue

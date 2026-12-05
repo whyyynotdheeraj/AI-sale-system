@@ -17,13 +17,13 @@ Work on **one small chunk at a time** (say `"C1 start karo"` or `"Do chunk C2"`)
   - *Files:* `backend/inventory_service.py`, `backend/ai_service.py`, `backend/main.py`
   - *Done:* Injected `get_live_inventory_context()` into AI sales replies and hooked `deduct_stock_for_deal()` cleanly into `PUT /customers/{id}` when a deal moves to `Closed Won` (idempotent via `StockMovement.reference_deal_id`).
 
-- [ ] **I4 — WhatsApp Owner Mode (Update Warehouse Stock via Owner WhatsApp Message/Photo):**
-  - *Files:* `backend/integrations/whatsapp/service.py`, `backend/inventory_service.py`, `backend/models.py`
-  - *Done:* Recognize registered owner phone number on incoming WhatsApp messages/photos and update `Product.stock_qty` directly via chat confirmation.
+- [x] **I4 — WhatsApp Owner Mode (Update Warehouse Stock via Owner WhatsApp Message/Photo):**
+  - *Files:* `backend/integrations/whatsapp/service.py`, `backend/inventory_service.py`, `backend/models.py`, `backend/schemas.py`, `backend/auto_migrate.py`, `frontend/dashboard.html`, `frontend/script.js`
+  - *Done:* Recognized registered `owner_whatsapp_phone` on incoming WhatsApp messages/photos (`+N`/`-N`, `"stock?"`, natural text, and bill photos via Graph API media download + Vision), updating Live Inventory cleanly without creating buyer leads.
 
-- [ ] **I5 — 1-Click Quotation / Order Slip & Automated Low-Stock Alert:**
-  - *Files:* `backend/main.py`, `frontend/dashboard.html`, `frontend/script.js`
-  - *Done:* Generate printable/downloadable quotation summary from Right Panel (`#action-quotation`) using live `Product` pricing and surface low-stock warnings inside Notification Bell.
+- [x] **I5 — 1-Click Quotation / Order Slip & Automated Low-Stock Alert:**
+  - *Files:* `backend/main.py`, `backend/inventory_service.py`, `frontend/dashboard.html`, `frontend/script.js`
+  - *Done:* Added `GET /api/customers/{id}/quotation`, Proforma Quotation Modal (`#quotation-modal`) with Send-to-Chat & Print/PDF export via `#action-quotation`, and `GET /api/inventory/alerts` surfacing low-stock alerts inside the Notification Bell dropdown.
 
 ## Completed Foundation
 - [x] **C0:** Unified Royal Indigo + Cyan-Teal Light/Dark UI theme, SQLite `INTEGER PRIMARY KEY AUTOINCREMENT` fix, core CRUD/Settings/Analytics API alignment, responsive `1280x800` Inbox & Analytics layout fixes, and live Render deployment (`0c875de`).

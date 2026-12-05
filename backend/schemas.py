@@ -193,6 +193,7 @@ class SettingsResponse(BaseModel):
     gmail_address: Optional[str] = None
     whatsapp_phone_number_id: Optional[str] = None
     whatsapp_verify_token: Optional[str] = None
+    owner_whatsapp_phone: Optional[str] = None
     instagram_account_id: Optional[str] = None
     instagram_verify_token: Optional[str] = None
     # Passwords/API keys are intentionally excluded from Response for security
@@ -230,6 +231,7 @@ class SettingsUpdate(BaseModel):
     whatsapp_api_key: Optional[str] = None
     whatsapp_phone_number_id: Optional[str] = None
     whatsapp_verify_token: Optional[str] = None
+    owner_whatsapp_phone: Optional[str] = None
     instagram_access_token: Optional[str] = None
     instagram_account_id: Optional[str] = None
     instagram_verify_token: Optional[str] = None

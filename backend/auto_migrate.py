@@ -223,6 +223,7 @@ def run_auto_migrations(engine):
                 whatsapp_api_key VARCHAR,
                 whatsapp_phone_number_id VARCHAR,
                 whatsapp_verify_token VARCHAR,
+                owner_whatsapp_phone VARCHAR,
                 instagram_access_token VARCHAR,
                 instagram_account_id VARCHAR,
                 instagram_verify_token VARCHAR
@@ -401,6 +402,7 @@ def run_auto_migrations(engine):
             ("whatsapp_api_key",         "VARCHAR"),
             ("whatsapp_phone_number_id", "VARCHAR"),
             ("whatsapp_verify_token",    "VARCHAR"),
+            ("owner_whatsapp_phone",     "VARCHAR"),
             ("instagram_access_token",   "VARCHAR"),
             ("instagram_account_id",     "VARCHAR"),
             ("instagram_verify_token",   "VARCHAR"),

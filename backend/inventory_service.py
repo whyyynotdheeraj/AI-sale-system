@@ -416,6 +416,33 @@ def adjust_product_stock(
     return product
 
 
+def find_matching_product(db: Session, company_id: int, query_text: str) -> Optional[models.Product]:
+    """Find best matching Product by SKU or product name tokens."""
+    target_text = (query_text or "").strip().lower()
+    if not target_text:
+        return None
+    products = db.query(models.Product).filter(models.Product.company_id == company_id).all()
+    if not products:
+        return None
+
+    best_match = None
+    best_score = 0
+    target_words = {w for w in re.split(r"\W+", target_text) if len(w) >= 3}
+    for p in products:
+        pname = (p.name or "").strip().lower()
+        psku = (p.sku or "").strip().lower()
+        if psku and psku in target_text:
+            return p
+        if pname and (pname in target_text or target_text in pname):
+            return p
+        pwords = {w for w in re.split(r"\W+", pname) if len(w) >= 3}
+        overlap = len(target_words & pwords)
+        if overlap > best_score:
+            best_score = overlap
+            best_match = p
+    return best_match
+
+
 def deduct_stock_for_deal(db: Session, company_id: int, deal: models.Deal) -> Optional[Dict[str, Any]]:
     """Idempotently deduct inventory when a deal transitions to Closed Won."""
     if not deal or not deal.interested_product:
@@ -428,29 +455,7 @@ def deduct_stock_for_deal(db: Session, company_id: int, deal: models.Deal) -> Op
     if already_deducted:
         return None
 
-    target_text = deal.interested_product.strip().lower()
-    products = db.query(models.Product).filter(models.Product.company_id == company_id).all()
-    if not products:
-        return None
-
-    best_match = None
-    best_score = 0
-    target_words = {w for w in re.split(r"\W+", target_text) if len(w) >= 3}
-    for p in products:
-        pname = (p.name or "").strip().lower()
-        psku = (p.sku or "").strip().lower()
-        if psku and psku in target_text:
-            best_match = p
-            break
-        if pname and (pname in target_text or target_text in pname):
-            best_match = p
-            break
-        pwords = {w for w in re.split(r"\W+", pname) if len(w) >= 3}
-        overlap = len(target_words & pwords)
-        if overlap > best_score:
-            best_score = overlap
-            best_match = p
-
+    best_match = find_matching_product(db, company_id, deal.interested_product)
     if not best_match:
         return None
 
@@ -503,4 +508,101 @@ def get_live_inventory_context(db: Session, company_id: int) -> str:
         lines.append(
             f"- [{p.sku}] {p.name}{variant_str}: {p.stock_qty} {p.unit} {status} | Price: {p.unit_price} | MOQ: {p.moq}"
         )
+    return "\n".join(lines)
+
+
+def _digits_only(phone: Optional[str]) -> str:
+    return re.sub(r"\D", "", phone or "")
+
+
+def is_owner_phone(sender_phone: Optional[str], owner_phone: Optional[str]) -> bool:
+    """Compare last 10 digits safely so +91/0 formatting differences still match."""
+    a, b = _digits_only(sender_phone), _digits_only(owner_phone)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return len(a) >= 10 and len(b) >= 10 and a[-10:] == b[-10:]
+
+
+def get_low_stock_products(db: Session, company_id: int) -> List[Dict[str, Any]]:
+    products = db.query(models.Product).filter(
+        models.Product.company_id == company_id
+    ).order_by(models.Product.stock_qty.asc()).all()
+    alerts = []
+    for p in products:
+        qty = p.stock_qty or 0
+        thresh = p.low_stock_threshold or 10
+        if qty <= thresh:
+            alerts.append({
+                "id": p.id,
+                "sku": p.sku,
+                "name": p.name,
+                "stock_qty": qty,
+                "threshold": thresh,
+                "status": "Out of Stock" if qty <= 0 else "Low Stock",
+                "unit": p.unit or "pcs",
+            })
+    return alerts
+
+
+def handle_owner_whatsapp_command(
+    db: Session,
+    company_id: int,
+    text: str = "",
+    image_bytes: Optional[bytes] = None,
+    mime_type: str = "image/jpeg",
+) -> str:
+    """Process warehouse stock updates or queries sent directly from the Owner's WhatsApp."""
+    clean_text = (text or "").strip()
+
+    if image_bytes:
+        extracted = magic_extract_inventory(file_bytes=image_bytes, filename="owner_bill.jpg", mime_type=mime_type, raw_text=clean_text)
+        items = extracted.get("items") or []
+        if not items:
+            return "Could not read items from this photo clearly. Send a clearer bill photo or type e.g. '+50 Cotton Kurti'."
+        saved = upsert_products(db, company_id, items, reason="WhatsApp Owner Photo")
+        lines = [f"Updated {len(saved)} item(s) from photo:"]
+        for p in saved[:8]:
+            lines.append(f"- {p.name} [{p.sku}]: {p.stock_qty} {p.unit} (Price {p.unit_price})")
+        return "\n".join(lines)
+
+    low_cmd = clean_text.lower()
+    if low_cmd in ("stock", "stock?", "inventory", "status", "list", "low stock"):
+        products = db.query(models.Product).filter(models.Product.company_id == company_id).order_by(models.Product.stock_qty.asc()).limit(10).all()
+        if not products:
+            return "Inventory is empty. Send e.g. 'Cotton Kurti 300 pcs rate 450 MOQ 50' or upload a bill photo to auto-setup."
+        lines = ["Live Stock Summary:"]
+        for p in products:
+            tag = " [LOW]" if (p.stock_qty or 0) <= (p.low_stock_threshold or 10) else ""
+            lines.append(f"- {p.name} ({p.sku}): {p.stock_qty} {p.unit}{tag}")
+        return "\n".join(lines)
+
+    # Signed quick adjust: "+100 Cotton Kurti", "-25 KUR-101", "add 50 Cotton Kurti", "minus 20 Cotton Kurti"
+    adj_match = re.match(
+        r"^(?:(?P<sign>[+\-])\s*(?P<num1>\d+)|(?P<word>add|plus|minus|remove|sold)\s+(?P<num2>\d+))\s+(?P<prod>.+)$",
+        clean_text,
+        re.IGNORECASE,
+    )
+    if adj_match:
+        qty = int(adj_match.group("num1") or adj_match.group("num2"))
+        word = (adj_match.group("word") or "").lower()
+        is_neg = adj_match.group("sign") == "-" or word in ("minus", "remove", "sold")
+        delta = -qty if is_neg else qty
+        prod_query = adj_match.group("prod").strip()
+        existing = find_matching_product(db, company_id, prod_query)
+        if existing:
+            updated = adjust_product_stock(db, company_id, existing, delta, reason="WhatsApp Owner Update")
+            return f"Stock updated: {updated.name} ({'+' if delta > 0 else ''}{delta}) -> Now {updated.stock_qty} {updated.unit}."
+
+    # Otherwise extract new/restocked products from natural language text
+    extracted = magic_extract_inventory(raw_text=clean_text)
+    items = extracted.get("items") or []
+    if not items:
+        return "Could not understand stock update. Examples:\n- 'stock?' (check inventory)\n- '+100 Cotton Kurti'\n- '-20 Cotton Kurti'\n- 'Denim Jacket 120 pcs rate 850 MOQ 20'"
+
+    saved = upsert_products(db, company_id, items, reason="WhatsApp Owner Update")
+    lines = [f"Inventory updated ({len(saved)} item(s)):"]
+    for p in saved[:8]:
+        lines.append(f"- {p.name} [{p.sku}]: {p.stock_qty} {p.unit} (Price {p.unit_price})")
     return "\n".join(lines)

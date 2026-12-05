@@ -1448,4 +1448,77 @@ def bulk_upsert_inventory(req: schemas.ProductBulkUpsertRequest, admin=Depends(g
     saved = upsert_products(db, admin.company_id, items, reason=req.reason or "Magic Auto-Import")
     return {"status": "success", "count": len(saved), "products": [_serialize_product(p) for p in saved]}
 
+@app.get("/api/inventory/alerts")
+def get_inventory_alerts(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import get_low_stock_products
+    return get_low_stock_products(db, admin.company_id)
+
+@app.get("/api/customers/{customer_id}/quotation")
+def get_customer_quotation(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import find_matching_product
+    c = db.query(models.Customer).filter(
+        models.Customer.id == customer_id,
+        models.Customer.company_id == admin.company_id
+    ).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    deal = db.query(models.Deal).filter(models.Deal.customer_id == c.id).order_by(models.Deal.id.desc()).first()
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+
+    product_query = (deal.interested_product if deal and deal.interested_product else "")
+    matched = find_matching_product(db, admin.company_id, product_query) if product_query else None
+
+    qty = int((deal.quantity if deal and deal.quantity else None) or (matched.moq if matched else 1) or 1)
+    unit_price = float(matched.unit_price) if (matched and matched.unit_price) else (
+        round(float(deal.budget) / max(qty, 1), 2) if (deal and deal.budget) else 0.0
+    )
+    total_amount = round(qty * unit_price, 2)
+    currency = (settings.currency if settings and settings.currency else "INR")
+    product_label = (matched.name if matched else None) or product_query or "Custom Order"
+    stock_available = matched.stock_qty if matched else None
+    sku = matched.sku if matched else "CUSTOM"
+    unit = matched.unit if matched else "pcs"
+
+    company_name = (settings.business_name if settings and settings.business_name else None) or (company.name if company else "AI Sale OS")
+    gst_number = (settings.gst_number if settings else None) or "N/A"
+    payment_terms = (settings.payment_terms if settings and settings.payment_terms else "50% advance, 50% prior to dispatch")
+    shipping_policy = (settings.shipping_policy if settings and settings.shipping_policy else "Standard express dispatch")
+
+    msg_lines = [
+        f"*QUOTATION — {company_name}*",
+        f"Customer: {c.name}" + (f" ({c.buyer_company_name})" if c.buyer_company_name else ""),
+        f"Item: {product_label} [{sku}]",
+        f"Quantity: {qty} {unit}",
+        f"Unit Price: {currency} {unit_price:,.2f}",
+        f"Total Amount: {currency} {total_amount:,.2f}",
+    ]
+    if stock_available is not None:
+        msg_lines.append(f"Ready Stock: {stock_available} {unit}")
+    msg_lines.extend([
+        f"Payment Terms: {payment_terms}",
+        f"Shipping: {shipping_policy}",
+        "Reply to confirm your order!",
+    ])
+
+    return {
+        "company_name": company_name,
+        "gst_number": gst_number,
+        "currency": currency,
+        "customer_name": c.name,
+        "buyer_company_name": c.buyer_company_name or "",
+        "city": c.city or "",
+        "sku": sku,
+        "product_name": product_label,
+        "quantity": qty,
+        "unit": unit,
+        "unit_price": unit_price,
+        "total_amount": total_amount,
+        "stock_available": stock_available,
+        "payment_terms": payment_terms,
+        "shipping_policy": shipping_policy,
+        "quotation_text": "\n".join(msg_lines),
+    }
+
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
