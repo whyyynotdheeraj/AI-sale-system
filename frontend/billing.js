@@ -74,7 +74,7 @@
     async function loadStudioCatalogs() {
         try {
             const [settRes, brainRes, prodRes] = await Promise.all([
-                fetch('/api/settings'),
+                fetch('/settings'),
                 fetch('/api/company-brain'),
                 fetch('/api/products')
             ]);
