@@ -198,8 +198,8 @@ def run_auto_migrations(engine):
                 greeting_message VARCHAR DEFAULT 'Hello! Thank you for contacting us. How can I help you today?',
                 ai_reply_delay INTEGER DEFAULT 1,
                 max_followups INTEGER DEFAULT 3,
-                ai_provider VARCHAR DEFAULT 'gemini',
-                ai_model VARCHAR DEFAULT 'gemini-2.0-flash',
+                ai_provider VARCHAR DEFAULT 'groq',
+                ai_model VARCHAR DEFAULT 'qwen/qwen3.8-27b',
                 prompt_version VARCHAR DEFAULT 'V2',
                 desktop_notifications BOOLEAN DEFAULT TRUE,
                 email_notifications BOOLEAN DEFAULT FALSE,
@@ -315,6 +315,68 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE stock_movements")
 
+        _exec(conn, f"""
+            CREATE TABLE IF NOT EXISTS invoices (
+                id {pk},
+                company_id INTEGER REFERENCES companies(id),
+                customer_id INTEGER REFERENCES customers(id),
+                deal_id INTEGER REFERENCES deals(id),
+                invoice_number VARCHAR,
+                bill_type VARCHAR DEFAULT 'Tax Invoice',
+                status VARCHAR DEFAULT 'Unpaid',
+                issue_date VARCHAR,
+                due_date VARCHAR,
+                buyer_name VARCHAR,
+                buyer_company VARCHAR,
+                buyer_phone VARCHAR,
+                buyer_email VARCHAR,
+                buyer_gstin VARCHAR,
+                buyer_address TEXT,
+                place_of_supply VARCHAR,
+                currency VARCHAR DEFAULT 'INR',
+                tax_mode VARCHAR DEFAULT 'cgst_sgst',
+                round_off_enabled BOOLEAN DEFAULT TRUE,
+                subtotal FLOAT DEFAULT 0.0,
+                discount_percent FLOAT DEFAULT 0.0,
+                discount_amount FLOAT DEFAULT 0.0,
+                tax_total FLOAT DEFAULT 0.0,
+                cgst_total FLOAT DEFAULT 0.0,
+                sgst_total FLOAT DEFAULT 0.0,
+                igst_total FLOAT DEFAULT 0.0,
+                shipping_charge FLOAT DEFAULT 0.0,
+                round_off FLOAT DEFAULT 0.0,
+                grand_total FLOAT DEFAULT 0.0,
+                amount_paid FLOAT DEFAULT 0.0,
+                balance_due FLOAT DEFAULT 0.0,
+                amount_in_words VARCHAR,
+                upi_id VARCHAR,
+                payment_terms TEXT,
+                notes TEXT,
+                terms_and_conditions TEXT,
+                stock_deducted BOOLEAN DEFAULT FALSE,
+                created_at VARCHAR,
+                updated_at VARCHAR
+            );
+        """, "CREATE TABLE invoices")
+
+        _exec(conn, f"""
+            CREATE TABLE IF NOT EXISTS invoice_items (
+                id {pk},
+                invoice_id INTEGER REFERENCES invoices(id),
+                product_id INTEGER REFERENCES products(id),
+                sku VARCHAR,
+                name VARCHAR,
+                hsn_sac VARCHAR,
+                unit VARCHAR DEFAULT 'pcs',
+                qty FLOAT DEFAULT 1.0,
+                unit_price FLOAT DEFAULT 0.0,
+                discount_pct FLOAT DEFAULT 0.0,
+                tax_rate FLOAT DEFAULT 0.0,
+                tax_amount FLOAT DEFAULT 0.0,
+                line_total FLOAT DEFAULT 0.0
+            );
+        """, "CREATE TABLE invoice_items")
+
         # ══════════════════════════════════════════════════════
         # SECTION 2 — ADD MISSING COLUMNS TO EXISTING TABLES
         # PostgreSQL 9.6+ supports IF NOT EXISTS on ADD COLUMN
@@ -377,8 +439,8 @@ def run_auto_migrations(engine):
             ("greeting_message",         "VARCHAR DEFAULT 'Hello! Thank you for contacting us.'"),
             ("ai_reply_delay",           "INTEGER DEFAULT 1"),
             ("max_followups",            "INTEGER DEFAULT 3"),
-            ("ai_provider",              "VARCHAR DEFAULT 'gemini'"),
-            ("ai_model",                 "VARCHAR DEFAULT 'gemini-2.0-flash'"),
+            ("ai_provider",              "VARCHAR DEFAULT 'groq'"),
+            ("ai_model",                 "VARCHAR DEFAULT 'qwen/qwen3.8-27b'"),
             ("prompt_version",           "VARCHAR DEFAULT 'V2'"),
             ("desktop_notifications",    "BOOLEAN DEFAULT TRUE"),
             ("email_notifications",      "BOOLEAN DEFAULT FALSE"),
@@ -397,6 +459,10 @@ def run_auto_migrations(engine):
             ("location",                 "VARCHAR"),
             ("owner_sales_strategy",     "TEXT"),
             ("catalog_summary",          "TEXT"),
+            ("invoice_prefix",           "VARCHAR DEFAULT 'INV'"),
+            ("upi_id",                   "VARCHAR"),
+            ("bank_details",             "TEXT"),
+            ("invoice_terms",            "TEXT"),
             ("gmail_address",            "VARCHAR"),
             ("gmail_app_password",       "VARCHAR"),
             ("whatsapp_api_key",         "VARCHAR"),

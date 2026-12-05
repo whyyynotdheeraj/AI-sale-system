@@ -1054,7 +1054,7 @@ def copilot_suggest(conv_id: int, admin=Depends(get_current_admin), db: Session 
         raise HTTPException(status_code=400, detail="No customer message found")
     settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
     if not settings:
-        settings = models.Settings(company_id=admin.company_id, ai_model="gemini-flash-latest")
+        settings = models.Settings(company_id=admin.company_id, ai_provider="groq", ai_model="qwen/qwen3.8-27b")
         db.add(settings)
         db.commit()
         db.refresh(settings)
@@ -1087,7 +1087,11 @@ def get_company_brain(admin=Depends(get_current_admin), db: Session = Depends(ge
         "location": settings.location,
         "owner_sales_strategy": settings.owner_sales_strategy,
         "catalog_summary": settings.catalog_summary,
-        "ai_knowledge_base": settings.ai_knowledge_base
+        "ai_knowledge_base": settings.ai_knowledge_base,
+        "invoice_prefix": settings.invoice_prefix or "INV",
+        "upi_id": settings.upi_id or "",
+        "bank_details": settings.bank_details or "",
+        "invoice_terms": settings.invoice_terms or "",
     }
 
 @app.put("/api/company-brain")
@@ -1520,5 +1524,385 @@ def get_customer_quotation(customer_id: int, admin=Depends(get_current_admin), d
         "shipping_policy": shipping_policy,
         "quotation_text": "\n".join(msg_lines),
     }
+
+
+# ── Advanced Bill & GST Invoice Endpoints ──────────────────────
+
+@app.get("/api/invoices")
+def list_invoices(
+    status: Optional[str] = None,
+    bill_type: Optional[str] = None,
+    customer_id: Optional[int] = None,
+    q: Optional[str] = None,
+    admin=Depends(get_current_admin),
+    db: Session = Depends(get_db)
+):
+    from .billing_service import generate_next_invoice_number, serialize_invoice
+    query = db.query(models.Invoice).filter(models.Invoice.company_id == admin.company_id)
+    if status and status.lower() != "all":
+        query = query.filter(models.Invoice.status == status)
+    if bill_type and bill_type.lower() != "all":
+        query = query.filter(models.Invoice.bill_type == bill_type)
+    if customer_id:
+        query = query.filter(models.Invoice.customer_id == customer_id)
+
+    invoices = query.order_by(models.Invoice.id.desc()).all()
+    if q and q.strip():
+        needle = q.strip().lower()
+        invoices = [
+            inv for inv in invoices
+            if needle in (inv.invoice_number or "").lower()
+            or needle in (inv.buyer_name or "").lower()
+            or needle in (inv.buyer_company or "").lower()
+            or needle in (inv.buyer_phone or "").lower()
+            or needle in (inv.buyer_gstin or "").lower()
+        ]
+
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+    all_company_invoices = db.query(models.Invoice).filter(models.Invoice.company_id == admin.company_id).all()
+
+    total_billed = round(sum(float(i.grand_total or 0) for i in all_company_invoices if i.status != "Cancelled"), 2)
+    total_collected = round(sum(float(i.amount_paid or 0) for i in all_company_invoices if i.status != "Cancelled"), 2)
+    pending_balance = round(sum(float(i.balance_due or 0) for i in all_company_invoices if i.status not in ("Cancelled", "Paid")), 2)
+    paid_count = sum(1 for i in all_company_invoices if i.status == "Paid")
+
+    return {
+        "invoices": [serialize_invoice(inv, settings, company) for inv in invoices],
+        "stats": {
+            "total_billed": total_billed,
+            "total_collected": total_collected,
+            "pending_balance": pending_balance,
+            "count": len(all_company_invoices),
+            "paid_count": paid_count,
+            "currency": (settings.currency if settings and settings.currency else "INR"),
+            "next_invoice_number": generate_next_invoice_number(
+                db, admin.company_id, "Tax Invoice", settings.invoice_prefix if settings else None
+            ),
+        },
+    }
+
+
+@app.post("/api/invoices")
+def create_invoice(payload: schemas.InvoiceCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import (
+        compute_invoice_totals,
+        deduct_stock_for_invoice,
+        generate_next_invoice_number,
+        serialize_invoice,
+    )
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+
+    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
+    issue_date = (payload.issue_date or datetime.datetime.utcnow().strftime("%Y-%m-%d")).strip()
+    due_date = (payload.due_date or (datetime.datetime.utcnow() + datetime.timedelta(days=7)).strftime("%Y-%m-%d")).strip()
+    currency = (payload.currency or (settings.currency if settings and settings.currency else "INR")).strip()
+    bill_type = (payload.bill_type or "Tax Invoice").strip()
+    inv_no = (payload.invoice_number or "").strip() or generate_next_invoice_number(
+        db, admin.company_id, bill_type, settings.invoice_prefix if settings else None
+    )
+
+    items_raw = [it.model_dump() for it in (payload.items or [])]
+    computed_items, summary = compute_invoice_totals(
+        items_raw,
+        discount_percent=payload.discount_percent or 0.0,
+        shipping_charge=payload.shipping_charge or 0.0,
+        tax_mode=payload.tax_mode or "cgst_sgst",
+        round_off_enabled=True if payload.round_off_enabled is None else bool(payload.round_off_enabled),
+        amount_paid=payload.amount_paid or 0.0,
+        currency=currency,
+    )
+
+    final_status = payload.status if payload.status in ("Paid", "Partial", "Unpaid", "Overdue", "Cancelled") else summary["auto_status"]
+    if final_status == "Paid" and summary["amount_paid"] <= 0 and summary["grand_total"] > 0:
+        summary["amount_paid"] = summary["grand_total"]
+        summary["balance_due"] = 0.0
+
+    inv = models.Invoice(
+        company_id=admin.company_id,
+        customer_id=payload.customer_id,
+        deal_id=payload.deal_id,
+        invoice_number=inv_no,
+        bill_type=bill_type,
+        status=final_status,
+        issue_date=issue_date,
+        due_date=due_date,
+        buyer_name=payload.buyer_name.strip(),
+        buyer_company=(payload.buyer_company or "").strip() or None,
+        buyer_phone=(payload.buyer_phone or "").strip() or None,
+        buyer_email=(payload.buyer_email or "").strip() or None,
+        buyer_gstin=(payload.buyer_gstin or "").strip().upper() or None,
+        buyer_address=(payload.buyer_address or "").strip() or None,
+        place_of_supply=(payload.place_of_supply or "").strip() or None,
+        currency=currency,
+        tax_mode=(payload.tax_mode or "cgst_sgst").strip(),
+        round_off_enabled=True if payload.round_off_enabled is None else bool(payload.round_off_enabled),
+        subtotal=summary["subtotal"],
+        discount_percent=summary["discount_percent"],
+        discount_amount=summary["discount_amount"],
+        tax_total=summary["tax_total"],
+        cgst_total=summary["cgst_total"],
+        sgst_total=summary["sgst_total"],
+        igst_total=summary["igst_total"],
+        shipping_charge=summary["shipping_charge"],
+        round_off=summary["round_off"],
+        grand_total=summary["grand_total"],
+        amount_paid=summary["amount_paid"],
+        balance_due=summary["balance_due"],
+        amount_in_words=summary["amount_in_words"],
+        upi_id=(payload.upi_id if payload.upi_id is not None else (settings.upi_id if settings else None)),
+        payment_terms=(payload.payment_terms if payload.payment_terms is not None else (settings.payment_terms if settings else None)),
+        notes=(payload.notes or "").strip() or None,
+        terms_and_conditions=(payload.terms_and_conditions if payload.terms_and_conditions is not None else (settings.invoice_terms if settings else None)),
+        stock_deducted=False,
+        created_at=now_iso,
+        updated_at=now_iso,
+    )
+    db.add(inv)
+    db.flush()
+
+    for it in computed_items:
+        db.add(models.InvoiceItem(invoice_id=inv.id, **it))
+    db.flush()
+    db.refresh(inv)
+
+    if payload.deduct_stock and bill_type != "Estimate":
+        deduct_stock_for_invoice(db, inv)
+
+    db.commit()
+    db.refresh(inv)
+    return serialize_invoice(inv, settings, company)
+
+
+@app.get("/api/invoices/{invoice_id}")
+def get_invoice(invoice_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import serialize_invoice
+    inv = db.query(models.Invoice).filter(
+        models.Invoice.id == invoice_id,
+        models.Invoice.company_id == admin.company_id
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+    return serialize_invoice(inv, settings, company)
+
+
+@app.put("/api/invoices/{invoice_id}")
+def update_invoice(invoice_id: int, payload: schemas.InvoiceUpdate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import compute_invoice_totals, deduct_stock_for_invoice, serialize_invoice
+    inv = db.query(models.Invoice).filter(
+        models.Invoice.id == invoice_id,
+        models.Invoice.company_id == admin.company_id
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+
+    scalar_fields = [
+        "bill_type", "issue_date", "due_date", "buyer_name", "buyer_company",
+        "buyer_phone", "buyer_email", "buyer_gstin", "buyer_address",
+        "place_of_supply", "currency", "tax_mode", "round_off_enabled",
+        "discount_percent", "shipping_charge", "amount_paid",
+        "upi_id", "payment_terms", "notes", "terms_and_conditions",
+    ]
+    data = payload.model_dump(exclude_unset=True)
+    for field in scalar_fields:
+        if field in data and data[field] is not None:
+            val = data[field].strip().upper() if field == "buyer_gstin" and isinstance(data[field], str) else data[field]
+            setattr(inv, field, val)
+
+    if payload.items is not None:
+        items_raw = [it.model_dump() for it in payload.items]
+        db.query(models.InvoiceItem).filter(models.InvoiceItem.invoice_id == inv.id).delete()
+    else:
+        items_raw = [
+            {
+                "product_id": it.product_id, "sku": it.sku, "name": it.name,
+                "hsn_sac": it.hsn_sac, "unit": it.unit, "qty": it.qty,
+                "unit_price": it.unit_price, "discount_pct": it.discount_pct, "tax_rate": it.tax_rate,
+            }
+            for it in inv.items
+        ]
+
+    computed_items, summary = compute_invoice_totals(
+        items_raw,
+        discount_percent=inv.discount_percent or 0.0,
+        shipping_charge=inv.shipping_charge or 0.0,
+        tax_mode=inv.tax_mode or "cgst_sgst",
+        round_off_enabled=bool(inv.round_off_enabled),
+        amount_paid=inv.amount_paid or 0.0,
+        currency=inv.currency or "INR",
+    )
+
+    if payload.items is not None:
+        for it in computed_items:
+            db.add(models.InvoiceItem(invoice_id=inv.id, **it))
+
+    inv.subtotal = summary["subtotal"]
+    inv.discount_amount = summary["discount_amount"]
+    inv.tax_total = summary["tax_total"]
+    inv.cgst_total = summary["cgst_total"]
+    inv.sgst_total = summary["sgst_total"]
+    inv.igst_total = summary["igst_total"]
+    inv.round_off = summary["round_off"]
+    inv.grand_total = summary["grand_total"]
+    inv.amount_in_words = summary["amount_in_words"]
+
+    if payload.status == "Paid" and "amount_paid" not in data:
+        inv.amount_paid = inv.grand_total
+        inv.balance_due = 0.0
+        inv.status = "Paid"
+    elif payload.status in ("Paid", "Partial", "Unpaid", "Overdue", "Cancelled"):
+        inv.status = payload.status
+        inv.balance_due = round(max(0.0, float(inv.grand_total or 0) - float(inv.amount_paid or 0)), 2)
+    else:
+        inv.balance_due = summary["balance_due"]
+        inv.status = summary["auto_status"]
+
+    inv.updated_at = datetime.datetime.utcnow().isoformat() + "Z"
+    db.flush()
+    db.refresh(inv)
+
+    if payload.deduct_stock and inv.bill_type != "Estimate":
+        deduct_stock_for_invoice(db, inv)
+
+    db.commit()
+    db.refresh(inv)
+    return serialize_invoice(inv, settings, company)
+
+
+@app.delete("/api/invoices/{invoice_id}")
+def delete_invoice(invoice_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    inv = db.query(models.Invoice).filter(
+        models.Invoice.id == invoice_id,
+        models.Invoice.company_id == admin.company_id
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    db.delete(inv)
+    db.commit()
+    return {"status": "deleted"}
+
+
+@app.get("/api/customers/{customer_id}/bill-prefill")
+def get_customer_bill_prefill(customer_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import generate_next_invoice_number
+    from .inventory_service import find_matching_product
+    c = db.query(models.Customer).filter(
+        models.Customer.id == customer_id,
+        models.Customer.company_id == admin.company_id
+    ).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    deal = db.query(models.Deal).filter(models.Deal.customer_id == c.id).order_by(models.Deal.id.desc()).first()
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    conv = db.query(models.Conversation).filter(models.Conversation.customer_id == c.id).order_by(models.Conversation.id.desc()).first()
+
+    items = []
+    product_query = (deal.interested_product if deal and deal.interested_product else "")
+    matched = find_matching_product(db, admin.company_id, product_query) if product_query else None
+    if matched or product_query:
+        qty = float((deal.quantity if deal and deal.quantity else None) or (matched.moq if matched else 1) or 1)
+        unit_price = float(matched.unit_price) if (matched and matched.unit_price) else (
+            round(float(deal.budget) / max(qty, 1), 2) if (deal and deal.budget) else 0.0
+        )
+        items.append({
+            "product_id": matched.id if matched else None,
+            "sku": matched.sku if matched else "",
+            "name": (matched.name if matched else product_query),
+            "hsn_sac": "",
+            "unit": (matched.unit if matched else "pcs") or "pcs",
+            "qty": qty,
+            "unit_price": unit_price,
+            "discount_pct": 0.0,
+            "tax_rate": 5.0,
+        })
+
+    recent_chat = ""
+    if conv and conv.messages:
+        cust_msgs = [m.text for m in conv.messages if m.sender == "customer"][-5:]
+        recent_chat = "\n".join(cust_msgs)
+
+    return {
+        "customer_id": c.id,
+        "deal_id": deal.id if deal else None,
+        "invoice_number": generate_next_invoice_number(db, admin.company_id, "Tax Invoice", settings.invoice_prefix if settings else None),
+        "buyer_name": c.name,
+        "buyer_company": c.buyer_company_name or "",
+        "buyer_phone": c.phone or "",
+        "buyer_email": c.email or "",
+        "buyer_address": c.city or "",
+        "place_of_supply": c.city or "",
+        "currency": (settings.currency if settings and settings.currency else "INR"),
+        "upi_id": (settings.upi_id if settings else "") or "",
+        "payment_terms": (settings.payment_terms if settings else "") or "50% advance, 50% prior to dispatch",
+        "terms_and_conditions": (settings.invoice_terms if settings else "") or "",
+        "recent_chat_text": recent_chat,
+        "items": items,
+    }
+
+
+@app.post("/api/invoices/ai-draft")
+def ai_draft_invoice(payload: schemas.InvoiceAIDraftRequest, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import ai_extract_bill_draft
+    customer = None
+    messages_text = ""
+    if payload.customer_id:
+        customer = db.query(models.Customer).filter(
+            models.Customer.id == payload.customer_id,
+            models.Customer.company_id == admin.company_id
+        ).first()
+        if customer:
+            conv = db.query(models.Conversation).filter(
+                models.Conversation.customer_id == customer.id
+            ).order_by(models.Conversation.id.desc()).first()
+            if conv and conv.messages:
+                messages_text = "\n".join(
+                    f"{m.sender}: {m.text}" for m in conv.messages[-8:]
+                )
+
+    draft = ai_extract_bill_draft(
+        db=db,
+        company_id=admin.company_id,
+        raw_text=payload.raw_text or "",
+        customer=customer,
+        messages_text=messages_text,
+    )
+    return {"draft": draft}
+
+
+@app.post("/api/invoices/{invoice_id}/send-chat")
+async def send_invoice_to_chat(invoice_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import format_invoice_chat_summary
+    inv = db.query(models.Invoice).filter(
+        models.Invoice.id == invoice_id,
+        models.Invoice.company_id == admin.company_id
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if not inv.customer_id:
+        raise HTTPException(status_code=400, detail="Link a CRM Customer to send bill directly to chat")
+
+    settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
+    text = format_invoice_chat_summary(inv, settings, company)
+    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
+    return await send_message(
+        schemas.MessageCreate(
+            customer_id=inv.customer_id,
+            sender="human",
+            text=text,
+            timestamp=now_iso,
+            simulation_mode=False,
+        ),
+        admin=admin,
+        db=db,
+    )
+
 
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

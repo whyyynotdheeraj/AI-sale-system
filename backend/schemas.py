@@ -284,6 +284,10 @@ class CompanyBrainUpdate(BaseModel):
     location: Optional[str] = None
     owner_sales_strategy: Optional[str] = None
     catalog_summary: Optional[str] = None
+    invoice_prefix: Optional[str] = None
+    upi_id: Optional[str] = None
+    bank_details: Optional[str] = None
+    invoice_terms: Optional[str] = None
 
 class KnowledgeDocumentUploadRequest(BaseModel):
     filename: str
@@ -369,6 +373,80 @@ class ProductResponse(BaseModel):
     updated_at: str
     class Config:
         from_attributes = True
+
+
+# ── Advanced Bill & GST Invoice Schemas ──────────────────────
+
+class InvoiceItemIn(BaseModel):
+    product_id: Optional[int] = None
+    sku: Optional[str] = None
+    name: str
+    hsn_sac: Optional[str] = None
+    unit: Optional[str] = "pcs"
+    qty: float = 1.0
+    unit_price: float = 0.0
+    discount_pct: float = 0.0
+    tax_rate: float = 5.0
+
+
+class InvoiceCreate(BaseModel):
+    customer_id: Optional[int] = None
+    deal_id: Optional[int] = None
+    invoice_number: Optional[str] = None
+    bill_type: Optional[str] = "Tax Invoice"
+    status: Optional[str] = None
+    issue_date: Optional[str] = None
+    due_date: Optional[str] = None
+    buyer_name: str
+    buyer_company: Optional[str] = None
+    buyer_phone: Optional[str] = None
+    buyer_email: Optional[str] = None
+    buyer_gstin: Optional[str] = None
+    buyer_address: Optional[str] = None
+    place_of_supply: Optional[str] = None
+    currency: Optional[str] = "INR"
+    tax_mode: Optional[str] = "cgst_sgst"
+    round_off_enabled: Optional[bool] = True
+    discount_percent: Optional[float] = 0.0
+    shipping_charge: Optional[float] = 0.0
+    amount_paid: Optional[float] = 0.0
+    upi_id: Optional[str] = None
+    payment_terms: Optional[str] = None
+    notes: Optional[str] = None
+    terms_and_conditions: Optional[str] = None
+    deduct_stock: Optional[bool] = False
+    items: List[InvoiceItemIn] = []
+
+
+class InvoiceUpdate(BaseModel):
+    bill_type: Optional[str] = None
+    status: Optional[str] = None
+    issue_date: Optional[str] = None
+    due_date: Optional[str] = None
+    buyer_name: Optional[str] = None
+    buyer_company: Optional[str] = None
+    buyer_phone: Optional[str] = None
+    buyer_email: Optional[str] = None
+    buyer_gstin: Optional[str] = None
+    buyer_address: Optional[str] = None
+    place_of_supply: Optional[str] = None
+    currency: Optional[str] = None
+    tax_mode: Optional[str] = None
+    round_off_enabled: Optional[bool] = None
+    discount_percent: Optional[float] = None
+    shipping_charge: Optional[float] = None
+    amount_paid: Optional[float] = None
+    upi_id: Optional[str] = None
+    payment_terms: Optional[str] = None
+    notes: Optional[str] = None
+    terms_and_conditions: Optional[str] = None
+    deduct_stock: Optional[bool] = None
+    items: Optional[List[InvoiceItemIn]] = None
+
+
+class InvoiceAIDraftRequest(BaseModel):
+    raw_text: Optional[str] = ""
+    customer_id: Optional[int] = None
 
 
 class ProductBulkUpsertRequest(BaseModel):

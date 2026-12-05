@@ -1419,6 +1419,10 @@ async function fetchCompanyBrain() {
             if (document.getElementById('setting-brain-gst')) document.getElementById('setting-brain-gst').value = data.gst_number || '';
             if (document.getElementById('setting-brain-location')) document.getElementById('setting-brain-location').value = data.location || '';
             if (document.getElementById('setting-brain-strategy')) document.getElementById('setting-brain-strategy').value = data.owner_sales_strategy || '';
+            if (document.getElementById('setting-brain-inv-prefix')) document.getElementById('setting-brain-inv-prefix').value = data.invoice_prefix || 'INV';
+            if (document.getElementById('setting-brain-upi')) document.getElementById('setting-brain-upi').value = data.upi_id || '';
+            if (document.getElementById('setting-brain-bank')) document.getElementById('setting-brain-bank').value = data.bank_details || '';
+            if (document.getElementById('setting-brain-inv-terms')) document.getElementById('setting-brain-inv-terms').value = data.invoice_terms || '';
         }
     } catch (e) {
         console.error("Error fetching company brain:", e);
@@ -1434,7 +1438,11 @@ async function saveCompanyBrain() {
         return_policy: document.getElementById('setting-brain-return').value,
         gst_number: document.getElementById('setting-brain-gst').value,
         location: document.getElementById('setting-brain-location').value,
-        owner_sales_strategy: document.getElementById('setting-brain-strategy').value
+        owner_sales_strategy: document.getElementById('setting-brain-strategy').value,
+        invoice_prefix: document.getElementById('setting-brain-inv-prefix')?.value || 'INV',
+        upi_id: document.getElementById('setting-brain-upi')?.value || '',
+        bank_details: document.getElementById('setting-brain-bank')?.value || '',
+        invoice_terms: document.getElementById('setting-brain-inv-terms')?.value || ''
     };
 
     try {
@@ -1764,15 +1772,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const customersMenuBtn = document.getElementById('menu-customers');
     const followupsMenuBtn = document.getElementById('menu-followups');
     const productsMenuBtn = document.getElementById('menu-products');
+    const invoicesMenuBtn = document.getElementById('menu-invoices');
     const settingsMenuBtn = document.getElementById('menu-settings');
     const logoutMenuBtn = document.getElementById('menu-logout');
     
     const settingsBackBtn = document.getElementById('settings-back-btn');
     const customersBackBtn = document.getElementById('customers-back-btn');
     const productsBackBtn = document.getElementById('products-back-btn');
+    const invoicesBackBtn = document.getElementById('invoices-back-btn');
     const productsGotoBrainBtn = document.getElementById('products-goto-brain-btn');
     const productsRefreshBtn = document.getElementById('products-refresh-btn');
     const directorySearchInput = document.getElementById('directory-search');
+
+    window.getBillingCustomerList = () => customers;
+    window.getSelectedBillingCustomerId = () => selectedCustomerId;
 
     // Global Navigation (View Router)
     window.switchView = function(viewName) {
@@ -1782,6 +1795,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const workflows = document.getElementById('workflows-page');
         const customersPage = document.getElementById('customers-page');
         const productsPage = document.getElementById('products-page');
+        const invoicesPage = document.getElementById('invoices-page');
         const title = document.getElementById('page-title');
 
         // Hide all views
@@ -1791,9 +1805,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (workflows) workflows.style.display = 'none';
         if (customersPage) customersPage.style.display = 'none';
         if (productsPage) productsPage.style.display = 'none';
+        if (invoicesPage) invoicesPage.style.display = 'none';
 
         // Remove active state from main menu items
-        ['menu-inbox', 'menu-customers', 'menu-analytics', 'menu-followups', 'menu-products', 'menu-workflows', 'menu-settings'].forEach(id => {
+        ['menu-inbox', 'menu-customers', 'menu-analytics', 'menu-followups', 'menu-products', 'menu-invoices', 'menu-workflows', 'menu-settings'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.classList.remove('active');
         });
@@ -1816,6 +1831,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (title) title.textContent = 'Products & Catalog';
             document.getElementById('menu-products')?.classList.add('active');
             loadProductsKnowledge();
+        } else if (viewName === 'invoices') {
+            if (invoicesPage) invoicesPage.style.display = 'flex';
+            if (title) title.textContent = 'Bills & Invoices';
+            document.getElementById('menu-invoices')?.classList.add('active');
+            if (window.BillingStudio) window.BillingStudio.loadInvoicesPage();
         } else if (viewName === 'analytics') {
             if (analytics) analytics.style.display = 'flex';
             if (title) title.textContent = 'Analytics';
@@ -1842,10 +1862,21 @@ document.addEventListener('DOMContentLoaded', () => {
     if (customersMenuBtn) customersMenuBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('customers'); });
     if (followupsMenuBtn) followupsMenuBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('followups'); });
     if (productsMenuBtn) productsMenuBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('products'); });
+    if (invoicesMenuBtn) invoicesMenuBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('invoices'); });
 
     if (settingsBackBtn) settingsBackBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('inbox'); });
     if (customersBackBtn) customersBackBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('inbox'); });
     if (productsBackBtn) productsBackBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('inbox'); });
+    if (invoicesBackBtn) invoicesBackBtn.addEventListener('click', (e) => { e.preventDefault(); window.switchView('inbox'); });
+    document.getElementById('action-create-bill')?.addEventListener('click', () => {
+        if (!selectedCustomerId) return showToast("Please select a conversation first", "error");
+        window.BillingStudio?.openForCustomer(selectedCustomerId);
+    });
+    document.getElementById('quotation-upgrade-bill-btn')?.addEventListener('click', () => {
+        const qModal = document.getElementById('quotation-modal');
+        if (qModal) qModal.style.display = 'none';
+        if (selectedCustomerId) window.BillingStudio?.openForCustomer(selectedCustomerId);
+    });
     if (productsGotoBrainBtn) productsGotoBrainBtn.addEventListener('click', (e) => {
         e.preventDefault();
         window.switchView('settings');

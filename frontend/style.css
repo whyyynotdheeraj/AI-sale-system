@@ -2670,4 +2670,175 @@ html[data-font-size="large"] { font-size: 18px; }
     transform: translateY(-2px);
 }
 
+/* ── Advanced GST Bill & Invoice Studio ──────────────────────── */
+.inv-filter-pills {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.inv-pill {
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+.inv-pill:hover {
+    border-color: var(--color-primary);
+    color: var(--text-main);
+}
+.inv-pill.active {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+}
+
+.bill-status-pill {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+.bill-status-paid { background: rgba(16, 185, 129, 0.14); color: #059669; }
+.bill-status-partial { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+.bill-status-unpaid { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
+.bill-status-cancelled { background: rgba(148, 163, 184, 0.2); color: #64748b; }
+
+.bill-studio-modal {
+    max-width: 1220px !important;
+    width: 96vw !important;
+    height: 92vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 !important;
+}
+.bill-studio-grid {
+    display: grid;
+    grid-template-columns: 1.08fr 0.92fr;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+.bill-studio-editor {
+    padding: 16px 18px;
+    overflow-y: auto;
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.bill-ai-bar {
+    background: rgba(var(--color-primary-rgb), 0.07);
+    border: 1px dashed rgba(var(--color-primary-rgb), 0.4);
+    border-radius: 10px;
+    padding: 10px 12px;
+}
+.bill-form-section {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 12px;
+}
+.bill-section-heading {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-primary);
+    margin-bottom: 8px;
+    display: block;
+}
+.bill-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+.bill-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+.bill-items-editor {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+}
+.bill-items-editor th {
+    text-align: left;
+    padding: 5px 4px;
+    color: var(--text-muted);
+    font-weight: 600;
+    border-bottom: 1px solid var(--border-color);
+}
+.bill-items-editor td {
+    padding: 4px 3px;
+    vertical-align: middle;
+}
+.bill-items-editor input,
+.bill-items-editor select {
+    width: 100%;
+    padding: 5px 6px;
+    font-size: 0.78rem;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+    color: var(--text-main);
+}
+.bill-studio-preview-wrap {
+    padding: 16px;
+    background: #e2e8f0;
+    overflow-y: auto;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+}
+[data-theme="dark"] .bill-studio-preview-wrap {
+    background: #0f172a;
+}
+.bill-a4-paper {
+    width: 100%;
+    max-width: 580px;
+    background: #ffffff;
+    color: #0f172a;
+    border-radius: 6px;
+    padding: 22px 24px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+    font-size: 11.5px;
+    line-height: 1.42;
+}
+.bill-studio-footer {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-card);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+@media (max-width: 980px) {
+    .bill-studio-grid {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+    }
+    .bill-studio-editor {
+        border-right: none;
+        border-bottom: 1px solid var(--border-color);
+        overflow-y: visible;
+    }
+    .bill-studio-preview-wrap {
+        overflow-y: visible;
+    }
+    .bill-grid-3, .bill-grid-2 {
+        grid-template-columns: 1fr;
+    }
+}
+
+
 

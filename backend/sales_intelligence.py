@@ -1,4 +1,5 @@
 import json
+import time
 import logging
 import datetime
 from typing import Dict, Any, List, Optional
@@ -55,12 +56,14 @@ Recent Context: {conversation_history}
 """
 
         try:
+            t0 = time.time()
             res = ai_provider.execute_with_retry_and_fallback(
-                provider_name="gemini",
+                provider_name="groq",
+                model_name="qwen/qwen3.8-27b",
                 system_instruction=system_prompt,
                 contents=[{"role": "user", "text": user_content}],
-                temperature=0.2,
-                max_tokens=500
+                temperature=0.1,
+                max_tokens=350
             )
 
             raw_text = res["text"].strip()
@@ -73,34 +76,42 @@ Recent Context: {conversation_history}
 
             # Persist results to DB deal record if present
             if deal:
-                deal.lead_score = int(analysis.get("lead_score", deal.lead_score or 10))
+                deal.lead_score = max(0, min(100, int(analysis.get("lead_score", deal.lead_score or 10))))
                 deal.lead_score_reasons = json.dumps(analysis.get("score_reasons", []))
                 deal.opportunity_tags = ", ".join(analysis.get("opportunity_tags", []))
                 deal.detected_intent = analysis.get("detected_intent")
                 deal.sentiment = analysis.get("sentiment")
                 deal.next_best_action = analysis.get("next_best_action")
 
-            # Check and create Module 9 Workflow Task if commitment detected
+            # Check and create Module 9 Workflow Task if commitment detected (avoid duplicates)
             wf = analysis.get("workflow_commitment")
             if wf and wf.get("has_commitment") and deal:
-                due_days = int(wf.get("due_days", 2))
-                due_date_iso = (datetime.datetime.utcnow() + datetime.timedelta(days=due_days)).strftime("%Y-%m-%d")
+                task_title = (wf.get("task_title") or "Customer Commitment Followup").strip()
+                existing_task = db.query(models.WorkflowTask).filter(
+                    models.WorkflowTask.deal_id == deal.id,
+                    models.WorkflowTask.title == task_title,
+                    models.WorkflowTask.status == "Pending"
+                ).first()
+                if not existing_task:
+                    due_days = int(wf.get("due_days", 2))
+                    due_date_iso = (datetime.datetime.utcnow() + datetime.timedelta(days=due_days)).strftime("%Y-%m-%d")
 
-                task = models.WorkflowTask(
-                    company_id=company_id,
-                    customer_id=customer.id if customer else 0,
-                    deal_id=deal.id,
-                    title=wf.get("task_title", "Customer Commitment Followup"),
-                    action_type=wf.get("action_type", "Task"),
-                    due_date=due_date_iso,
-                    status="Pending",
-                    notes=f"Auto-generated commitment from message: '{latest_message[:80]}'",
-                    created_at=datetime.datetime.utcnow().isoformat() + "Z"
-                )
-                db.add(task)
+                    task = models.WorkflowTask(
+                        company_id=company_id,
+                        customer_id=customer.id if customer else 0,
+                        deal_id=deal.id,
+                        title=task_title,
+                        action_type=wf.get("action_type", "Task"),
+                        due_date=due_date_iso,
+                        status="Pending",
+                        notes=f"Auto-generated commitment from message: '{latest_message[:80]}'",
+                        created_at=datetime.datetime.utcnow().isoformat() + "Z"
+                    )
+                    db.add(task)
 
             db.commit()
-            logger.info(f"[SalesIntelligence] Analyzed customer {customer.id if customer else 'Unknown'}: Score {analysis.get('lead_score')}/100")
+            elapsed_ms = int((time.time() - t0) * 1000)
+            logger.info(f"[SalesIntelligence] Analyzed customer {customer.id if customer else 'Unknown'} in {elapsed_ms}ms: Score {analysis.get('lead_score')}/100")
             return analysis
 
         except Exception as e:

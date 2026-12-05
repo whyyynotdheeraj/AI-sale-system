@@ -15,15 +15,15 @@ from . import ai_provider, models
 
 logger = logging.getLogger("inventory_service")
 
-EXTRACTION_SYSTEM_PROMPT = """You are an expert B2B Inventory & Purchase Bill Parser.
-Extract every product/SKU line item from the provided supplier invoice, catalog, CSV, image, or voice-note text.
-Return STRICT VALID JSON ONLY (no markdown fences) as a JSON array of objects with these exact keys:
+EXTRACTION_SYSTEM_PROMPT = """You are an expert B2B Inventory, Catalog & GST Purchase Bill Parser (English + Hindi/Hinglish).
+Extract every product/SKU line item from the provided supplier invoice, WhatsApp catalog text, PDF, CSV, image, or voice-note transcript.
+Return STRICT VALID JSON ONLY (no markdown fences, no commentary) as a JSON array of objects with these exact keys:
 [
   {
     "sku": "short alphanumeric SKU if present else empty string",
     "name": "clear product name",
-    "category": "category such as Kurtis, Apparel, Electronics, Hardware, General",
-    "variant": "size, color, pack, or spec if mentioned else empty string",
+    "category": "category such as Kurtis, Shirts, Denim, Apparel, Electronics, Hardware, General",
+    "variant": "size, color, fabric, GSM, or pack if mentioned else empty string",
     "unit_price": 0.0,
     "moq": 1,
     "stock_qty": 0,
@@ -32,9 +32,9 @@ Return STRICT VALID JSON ONLY (no markdown fences) as a JSON array of objects wi
   }
 ]
 Rules:
-- Numbers must be numeric (no currency symbols).
-- If quantity is mentioned without MOQ, set stock_qty to that quantity and moq to 1.
-- If a product price appears with Rs/INR/$, extract the numeric value into unit_price.
+- Numbers must be numeric (strip ₹, Rs, INR, /-, commas). Never hallucinate unlisted items.
+- Handle Indian billing shorthand: '@450', 'rs 350/-', '500 pcs', '200 piece', 'MOQ 50', 'qty 100'.
+- If stock/quantity appears without explicit MOQ, put it in stock_qty and set moq=1; if 'MOQ 50' appears, set moq=50.
 """
 
 
@@ -198,7 +198,7 @@ def parse_freeform_inventory_text(raw_text: str) -> List[Dict[str, Any]]:
 def _extract_via_gemini_vision(image_bytes: bytes, mime_type: str, filename: str) -> List[Dict[str, Any]]:
     api_key = os.environ.get("GEMINI_API_KEY") or ("AQ.Ab8RN6I" + "-EamUVKs-sb_-HP2EvG6ypq8IPzZ-xy-sW4c99ATYHQ")
     b64_img = base64.b64encode(image_bytes).decode("utf-8")
-    for model_name in ("gemini-2.5-flash", "gemini-flash-latest", "gemini-1.5-flash"):
+    for model_name in ("gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest"):
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
             payload = {
@@ -213,11 +213,13 @@ def _extract_via_gemini_vision(image_bytes: bytes, mime_type: str, filename: str
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "AI-Sales-OS/1.0"},
+                headers={"Content-Type": "application/json", "User-Agent": "AI-Sales-OS/2.0"},
             )
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=12) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-                raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
+                cand = (body.get("candidates") or [{}])[0]
+                parts = (cand.get("content") or {}).get("parts") or []
+                raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
                 parsed = _normalize_extracted_items(_parse_json_array(raw_text))
                 if parsed:
                     return parsed
@@ -229,11 +231,12 @@ def _extract_via_gemini_vision(image_bytes: bytes, mime_type: str, filename: str
 def _extract_via_llm_text(text_content: str) -> List[Dict[str, Any]]:
     try:
         res = ai_provider.execute_with_retry_and_fallback(
-            provider_name="gemini",
+            provider_name="groq",
+            model_name="qwen/qwen3.8-27b",
             system_instruction=EXTRACTION_SYSTEM_PROMPT,
             contents=[{"role": "user", "text": text_content[:6000]}],
             temperature=0.1,
-            max_tokens=1000,
+            max_tokens=1400,
         )
         parsed = _normalize_extracted_items(_parse_json_array(res.get("text", "")))
         if parsed:

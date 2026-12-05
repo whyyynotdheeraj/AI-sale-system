@@ -27,6 +27,12 @@ Work on **one small chunk at a time** (say `"C1 start karo"` or `"Do chunk C2"`)
 
 ## Completed Foundation
 - [x] **C0:** Unified Royal Indigo + Cyan-Teal Light/Dark UI theme, SQLite `INTEGER PRIMARY KEY AUTOINCREMENT` fix, core CRUD/Settings/Analytics API alignment, responsive `1280x800` Inbox & Analytics layout fixes, and live Render deployment (`0c875de`).
+- [x] **AI Engine Upgrade (Sub-Second Groq Routing, Async Intelligence & Smart Caching):**
+  - *Files:* `backend/ai_provider.py`, `backend/ai_service.py`, `backend/sales_intelligence.py`, `backend/inventory_service.py`, `backend/models.py`, `backend/auto_migrate.py`, `backend/main.py`
+  - *Done:* Replaced dead/slow models (`mixtral-8x7b-32768`, `gemini-1.5-flash`, `gemini-2.0-flash`, `gemini-2.5-flash`, `gemini-flash-latest`) with verified live models (`qwen/qwen3.8-27b` + `openai/gpt-oss-20b`/`120b` on Groq, `gemini-3.1-flash-lite-preview` + `gemini-flash-lite-latest` on Gemini Vision/Fallback), added provider & model cooldown caches, removed `time.sleep` delays and broken SDK retries, moved post-reply `SalesIntelligenceEngine` into a background thread with its own DB session, cached Inbox `generate_ai_insights`, upgraded V2/V3 prompts for strict Hinglish/English mirroring and 3-beat wholesale conversion, and updated Inventory Vision + LLM extraction defaults.
+- [x] **Advanced GST Bill & Invoice Generator Studio:**
+  - *Files:* `backend/billing_service.py`, `backend/models.py`, `backend/auto_migrate.py`, `backend/schemas.py`, `backend/main.py`, `frontend/billing.js`, `frontend/dashboard.html`, `frontend/style.css`, `frontend/script.js`
+  - *Done:* Built full `invoices` & `invoice_items` DB persistence, Seller UPI/Bank/Invoice Prefix Brain config, CGST+SGST/IGST/No-Tax & Indian Rupees Words calculation, sequential numbering, optional idempotent live inventory deduction, sub-second AI Magic Bill Fill from order text/chat, split-screen interactive A4 Print/PDF preview with scannable UPI QR, Bills Register page (`#menu-invoices`), and 1-click Inbox `Create GST Bill` + `Send to Chat` dispatch.
 
 ---
 

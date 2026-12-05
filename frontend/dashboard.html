@@ -11,7 +11,7 @@
     <!-- FontAwesome for Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Custom Style with Cache Buster -->
-    <link rel="stylesheet" href="style.css?v=20261201_v3">
+    <link rel="stylesheet" href="style.css?v=20261205_bill1">
     <!-- Apply saved theme, color & font-size instantly to prevent flash -->
     <script>
         (function() {
@@ -73,6 +73,10 @@
                     <a href="#" class="menu-item" id="menu-products">
                         <i class="fa-solid fa-box-archive"></i>
                         <span>Products</span>
+                    </a>
+                    <a href="#" class="menu-item" id="menu-invoices">
+                        <i class="fa-solid fa-file-invoice"></i>
+                        <span>Bills &amp; Invoices</span>
                     </a>
                     <a href="#" class="menu-item" id="menu-workflows">
                         <i class="fa-solid fa-sitemap"></i>
@@ -436,6 +440,9 @@
                             <button class="action-btn-secondary" id="action-quotation">
                                 <i class="fa-solid fa-file-invoice-dollar"></i> Send Quotation
                             </button>
+                            <button class="action-btn-secondary" id="action-create-bill" style="border-color: rgba(var(--color-primary-rgb), 0.45); color: var(--color-primary); font-weight: 600;">
+                                <i class="fa-solid fa-file-invoice"></i> Create GST Bill
+                            </button>
                             <button class="action-btn-secondary" id="action-followup">
                                 <i class="fa-solid fa-clock"></i> Send Follow-up
                             </button>
@@ -633,6 +640,24 @@
                             <div class="form-group">
                                 <label class="form-label">Sales Strategy Notes</label>
                                 <textarea class="form-textarea" id="setting-brain-strategy" rows="2" placeholder="e.g. Always push for sample order first if buyer is hesitant. Offer 5% discount if quantity > 1000 pcs."></textarea>
+                            </div>
+                            <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+                                <div class="form-group" style="flex: 1; min-width: 180px;">
+                                    <label class="form-label">Invoice Prefix</label>
+                                    <input type="text" class="form-input" id="setting-brain-inv-prefix" placeholder="e.g. INV">
+                                </div>
+                                <div class="form-group" style="flex: 2; min-width: 220px;">
+                                    <label class="form-label">Business UPI ID (for QR Bills)</label>
+                                    <input type="text" class="form-input" id="setting-brain-upi" placeholder="e.g. yourbusiness@okaxis">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Bank Account Details (Printed on Invoices)</label>
+                                <textarea class="form-textarea" id="setting-brain-bank" rows="2" placeholder="e.g. HDFC Bank | A/C: 50200012345678 | IFSC: HDFC0001234 | Surat Branch"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Default Invoice Terms &amp; Conditions</label>
+                                <textarea class="form-textarea" id="setting-brain-inv-terms" rows="2" placeholder="e.g. 1. Goods once sold will not be returned. 2. Interest @18% p.a. after due date."></textarea>
                             </div>
                             <button class="btn-primary" id="save-settings-brain"><i class="fa-solid fa-floppy-disk" style="margin-right: 0.5rem;"></i>Save Company Brain Rules</button>
                         </div>
@@ -1214,6 +1239,69 @@
                 </div>
             </div>
 
+            <!-- ADVANCED GST BILLS & INVOICES PAGE -->
+            <div id="invoices-page" style="display: none; flex-direction: column; gap: 20px; padding: 24px; overflow-y: auto;">
+                <div class="directory-page-header">
+                    <div style="display: flex; align-items: center; gap: 12px;">
+                        <button class="btn-icon" id="invoices-back-btn" title="Back to Inbox"><i class="fa-solid fa-arrow-left"></i></button>
+                        <div>
+                            <h2 style="font-size: 22px; font-weight: 700; color: var(--text-main); margin: 0;">Bills &amp; GST Invoice Generator</h2>
+                            <div style="font-size: 0.82rem; color: var(--text-muted);">Create GST Tax Invoices, Proformas, UPI QR Bills &amp; WhatsApp Receipts in seconds</div>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button class="btn-secondary btn-sm" id="inv-ai-open-btn"><i class="fa-solid fa-wand-magic-sparkles" style="color: var(--color-primary);"></i> AI Auto-Bill from Text</button>
+                        <button class="btn-primary btn-sm" id="inv-new-btn"><i class="fa-solid fa-plus"></i> New GST Bill</button>
+                    </div>
+                </div>
+
+                <!-- Billing KPI Strip -->
+                <div class="analytics-kpi-row">
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(79,70,229,0.12); color: var(--color-primary);"><i class="fa-solid fa-file-invoice-dollar"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-kpi-billed">₹0</span><span class="kpi-label">Total Billed</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(16,185,129,0.12); color: #10b981;"><i class="fa-solid fa-circle-check"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-kpi-collected">₹0</span><span class="kpi-label">Collected</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(245,158,11,0.12); color: #f59e0b;"><i class="fa-solid fa-hourglass-half"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-kpi-pending">₹0</span><span class="kpi-label">Pending Balance</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(6,182,212,0.12); color: var(--color-accent);"><i class="fa-solid fa-receipt"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-kpi-count">0</span><span class="kpi-label">Total Bills</span></div></div>
+                </div>
+
+                <!-- Filter Bar & Search -->
+                <div class="directory-card" style="padding: 14px 18px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                        <div class="inv-filter-pills" id="inv-filter-tabs">
+                            <button type="button" class="inv-pill active" data-filter="all">All Bills</button>
+                            <button type="button" class="inv-pill" data-filter="Tax Invoice">Tax Invoice</button>
+                            <button type="button" class="inv-pill" data-filter="Proforma Invoice">Proforma</button>
+                            <button type="button" class="inv-pill" data-filter="Unpaid">Unpaid</button>
+                            <button type="button" class="inv-pill" data-filter="Partial">Partial</button>
+                            <button type="button" class="inv-pill" data-filter="Paid">Paid</button>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <input type="search" id="inv-search-input" class="form-input" placeholder="Search Bill #, buyer, GSTIN..." style="width: 230px;">
+                            <button type="button" class="btn-secondary btn-sm" id="inv-refresh-btn"><i class="fa-solid fa-arrows-rotate"></i></button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bills Register Table -->
+                <div class="directory-card" style="overflow-x: auto;">
+                    <table class="team-table">
+                        <thead>
+                            <tr>
+                                <th>Bill #</th>
+                                <th>Type / Date</th>
+                                <th>Buyer / Firm</th>
+                                <th>Grand Total</th>
+                                <th>Balance Due</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="invoices-tbody">
+                            <tr><td colspan="7" style="text-align:center; padding: 28px; color: var(--text-muted);">Click "New GST Bill" to create your first invoice...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
         </div>
     </div>
 
@@ -1403,12 +1491,216 @@
                 </div>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                     <button type="button" class="btn-primary" id="quotation-send-chat-btn" style="flex: 1;"><i class="fa-solid fa-paper-plane"></i> Send to Chat</button>
+                    <button type="button" class="btn-secondary" id="quotation-upgrade-bill-btn"><i class="fa-solid fa-file-invoice"></i> Full GST Bill</button>
                     <button type="button" class="btn-secondary" id="quotation-print-btn"><i class="fa-solid fa-print"></i> Print / PDF</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <script src="script.js?v=20261205_v2"></script>
+    <!-- Split-Screen Advanced GST Bill & Invoice Studio Modal -->
+    <div class="modal-overlay" id="invoice-studio-modal">
+        <div class="modal-card bill-studio-modal">
+            <div class="modal-header" style="padding: 14px 20px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <i class="fa-solid fa-file-invoice-dollar" style="color: var(--color-primary); font-size: 1.2rem;"></i>
+                    <div>
+                        <h3 id="bill-studio-title" style="font-size: 17px; font-weight: 700; margin: 0;">Advanced GST Bill Studio</h3>
+                        <span style="font-size: 0.75rem; color: var(--text-muted);">Live Tax Calculation, Inventory SKU Auto-Fill, UPI QR &amp; A4 PDF Print</span>
+                    </div>
+                </div>
+                <button class="modal-close" id="bill-studio-close"><i class="fa-solid fa-times"></i></button>
+            </div>
+
+            <div class="bill-studio-grid">
+                <!-- LEFT: INTERACTIVE EDITOR -->
+                <div class="bill-studio-editor">
+                    <!-- AI Auto-Fill Bar -->
+                    <div class="bill-ai-bar">
+                        <div style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 700; color: var(--color-primary); margin-bottom: 6px;">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i> AI Magic Bill Fill (Hindi / Hinglish / WhatsApp Order Text)
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <input type="text" class="form-input" id="bill-ai-prompt" placeholder="e.g. 200 pcs Cotton Kurti @240, 50 Linen Shirt @420, 5% disc for Ramesh GST 08AABCU..." style="flex: 1; min-width: 200px;">
+                            <button type="button" class="btn-primary btn-sm" id="bill-ai-extract-btn"><i class="fa-solid fa-bolt"></i> AI Fill</button>
+                            <button type="button" class="btn-secondary btn-sm" id="bill-ai-chat-btn" title="Auto-read buyer's latest chat messages" style="display: none;"><i class="fa-solid fa-comments"></i> Read Chat</button>
+                        </div>
+                    </div>
+
+                    <!-- Doc & Tax Meta -->
+                    <div class="bill-form-section">
+                        <div class="bill-section-heading">1. Invoice &amp; Tax Settings</div>
+                        <div class="bill-grid-3">
+                            <div>
+                                <label class="form-label">Bill Type</label>
+                                <select class="form-select" id="bill-type">
+                                    <option value="Tax Invoice">Tax Invoice (GST)</option>
+                                    <option value="Proforma Invoice">Proforma Invoice</option>
+                                    <option value="Estimate">Estimate / Quote</option>
+                                    <option value="Credit Note">Credit Note</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label">Invoice Number</label>
+                                <input type="text" class="form-input" id="bill-number" placeholder="INV-2026-0001">
+                            </div>
+                            <div>
+                                <label class="form-label">Tax Mode</label>
+                                <select class="form-select" id="bill-tax-mode">
+                                    <option value="cgst_sgst">CGST + SGST (Intra-State)</option>
+                                    <option value="igst">IGST (Inter-State)</option>
+                                    <option value="no_tax">No Tax / Composition</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label">Issue Date</label>
+                                <input type="date" class="form-input" id="bill-issue-date">
+                            </div>
+                            <div>
+                                <label class="form-label">Due Date</label>
+                                <input type="date" class="form-input" id="bill-due-date">
+                            </div>
+                            <div>
+                                <label class="form-label">Currency</label>
+                                <select class="form-select" id="bill-currency">
+                                    <option value="INR">INR (₹)</option>
+                                    <option value="USD">USD ($)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 18px; margin-top: 8px; flex-wrap: wrap; font-size: 0.8rem;">
+                            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                                <input type="checkbox" id="bill-round-off" checked> Auto Round-Off Total
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                                <input type="checkbox" id="bill-deduct-stock"> Deduct Live Inventory Stock
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Buyer Info -->
+                    <div class="bill-form-section">
+                        <div class="bill-section-heading">2. Buyer / Customer Details</div>
+                        <div class="bill-grid-2">
+                            <div>
+                                <label class="form-label">Link CRM Customer (Optional)</label>
+                                <select class="form-select" id="bill-customer-select">
+                                    <option value="">-- Walk-in / Manual Buyer --</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label">Buyer Name *</label>
+                                <input type="text" class="form-input" id="bill-buyer-name" placeholder="Full Name">
+                            </div>
+                            <div>
+                                <label class="form-label">Company / Firm Name</label>
+                                <input type="text" class="form-input" id="bill-buyer-company" placeholder="Firm / Shop Name">
+                            </div>
+                            <div>
+                                <label class="form-label">Buyer GSTIN</label>
+                                <input type="text" class="form-input" id="bill-buyer-gstin" placeholder="e.g. 08AABCU9603R1ZM" style="text-transform: uppercase;">
+                            </div>
+                            <div>
+                                <label class="form-label">Phone / WhatsApp</label>
+                                <input type="text" class="form-input" id="bill-buyer-phone" placeholder="+91...">
+                            </div>
+                            <div>
+                                <label class="form-label">Place of Supply (State/City)</label>
+                                <input type="text" class="form-input" id="bill-place-supply" placeholder="e.g. Jaipur, Rajasthan">
+                            </div>
+                        </div>
+                        <div style="margin-top: 8px;">
+                            <label class="form-label">Billing / Delivery Address</label>
+                            <input type="text" class="form-input" id="bill-buyer-address" placeholder="Shop/Plot No, Street, City, Pincode">
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Line Items -->
+                    <div class="bill-form-section">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <span class="bill-section-heading" style="margin: 0;">3. Line Items (Type SKU/Product to Auto-Fill)</span>
+                            <button type="button" class="btn-secondary btn-sm" id="bill-add-item-btn"><i class="fa-solid fa-plus"></i> Add Item</button>
+                        </div>
+                        <datalist id="bill-sku-datalist"></datalist>
+                        <div style="overflow-x: auto;">
+                            <table class="bill-items-editor">
+                                <thead>
+                                    <tr>
+                                        <th style="min-width: 155px;">Item / SKU</th>
+                                        <th style="width: 66px;">HSN</th>
+                                        <th style="width: 62px;">Qty</th>
+                                        <th style="width: 78px;">Rate</th>
+                                        <th style="width: 54px;">Disc%</th>
+                                        <th style="width: 64px;">GST%</th>
+                                        <th style="width: 78px; text-align:right;">Total</th>
+                                        <th style="width: 28px;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bill-items-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Discounts, Payment & Terms -->
+                    <div class="bill-form-section">
+                        <div class="bill-section-heading">4. Adjustments, Payment &amp; UPI QR</div>
+                        <div class="bill-grid-3">
+                            <div>
+                                <label class="form-label">Extra Disc (%)</label>
+                                <input type="number" step="0.5" min="0" max="100" class="form-input" id="bill-disc-pct" value="0">
+                            </div>
+                            <div>
+                                <label class="form-label">Shipping / Freight</label>
+                                <input type="number" step="1" min="0" class="form-input" id="bill-shipping" value="0">
+                            </div>
+                            <div>
+                                <label class="form-label">Amount Paid</label>
+                                <input type="number" step="1" min="0" class="form-input" id="bill-paid" value="0">
+                            </div>
+                        </div>
+                        <div class="bill-grid-2" style="margin-top: 8px;">
+                            <div>
+                                <label class="form-label">UPI ID (Shows Scannable QR)</label>
+                                <input type="text" class="form-input" id="bill-upi-id" placeholder="yourbiz@okaxis">
+                            </div>
+                            <div>
+                                <label class="form-label">Payment Terms</label>
+                                <input type="text" class="form-input" id="bill-payment-terms" placeholder="50% advance, balance on dispatch">
+                            </div>
+                        </div>
+                        <div class="bill-grid-2" style="margin-top: 8px;">
+                            <div>
+                                <label class="form-label">Order Notes</label>
+                                <input type="text" class="form-input" id="bill-notes" placeholder="Dispatch via transport / tracking note...">
+                            </div>
+                            <div>
+                                <label class="form-label">Terms &amp; Conditions</label>
+                                <input type="text" class="form-input" id="bill-terms" placeholder="Subject to jurisdiction...">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RIGHT: LIVE A4 PRINT PREVIEW -->
+                <div class="bill-studio-preview-wrap">
+                    <div id="bill-a4-preview" class="bill-a4-paper"></div>
+                </div>
+            </div>
+
+            <!-- Studio Footer -->
+            <div class="bill-studio-footer">
+                <span id="bill-studio-status" style="font-size: 0.8rem; color: var(--text-muted);">Ready</span>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" class="btn-secondary btn-sm" id="bill-copy-text-btn"><i class="fa-regular fa-copy"></i> Copy Text</button>
+                    <button type="button" class="btn-secondary btn-sm" id="bill-print-btn"><i class="fa-solid fa-print"></i> Print / PDF</button>
+                    <button type="button" class="btn-secondary btn-sm" id="bill-send-chat-btn"><i class="fa-solid fa-paper-plane"></i> Send to Chat</button>
+                    <button type="button" class="btn-primary btn-sm" id="bill-save-btn"><i class="fa-solid fa-floppy-disk"></i> Save Bill</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="billing.js?v=20261205_bill1"></script>
+    <script src="script.js?v=20261205_bill1"></script>
 </body>
 </html>

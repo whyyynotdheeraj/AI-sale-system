@@ -1,31 +1,49 @@
 import os
+import json
 import time
 import random
 import logging
-from typing import Dict, Any, List, Optional
+import hashlib
+import threading
+from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from . import models
-from .ai_provider import execute_with_retry_and_fallback
+from .ai_provider import execute_with_retry_and_fallback, normalize_model_name
 from .ai_brain import CompanyBrainEngine, RAGEngine
 from .ai_memory import LongTermMemoryManager
 from .sales_intelligence import SalesIntelligenceEngine
 from .ai_telemetry import record_telemetry
 from .ai_tools import AIToolExecutor
 
-import hashlib
-from functools import lru_cache
-
 logger = logging.getLogger("ai_service")
 
 # Simple response cache (in-memory, max 200 entries)
 _response_cache = {}
 _CACHE_MAX = 200
-_CACHE_TTL = 300  # 5 minutes
+_CACHE_TTL = 120  # 2 minutes (keeps stock/pricing fresh)
+_LEGACY_AUTO_GEMINI_MODELS = {
+    "", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro",
+    "gemini-flash-latest", "mixtral-8x7b-32768"
+}
 
-def _cache_key(customer_id, message_text):
-    raw = f"{customer_id}:{message_text[:100].lower().strip()}"
+
+def _cache_key(company_id: int, customer_id: int, channel: str, message_text: str, prev_turn: str = "") -> str:
+    raw = f"{company_id}:{customer_id}:{channel}:{prev_turn[:40].lower()}:{message_text[:120].lower().strip()}"
     return hashlib.md5(raw.encode()).hexdigest()
+
+
+def _resolve_provider_and_model(settings: Optional[models.Settings]) -> Tuple[str, str]:
+    """Select fastest live provider/model, auto-upgrading untouched legacy Gemini defaults to Groq."""
+    raw_provider = (getattr(settings, 'ai_provider', None) or 'groq').lower().strip()
+    raw_model = (getattr(settings, 'ai_model', None) or '').strip()
+
+    if raw_provider == 'gemini' and raw_model in _LEGACY_AUTO_GEMINI_MODELS:
+        return 'groq', 'qwen/qwen3.8-27b'
+
+    provider_name = 'groq' if raw_provider in ('', 'auto') else raw_provider
+    model_name = normalize_model_name(provider_name, raw_model)
+    return provider_name, model_name
 
 def _get_cached(key):
     if key in _response_cache:
@@ -51,30 +69,68 @@ FALLBACKS = [
 
 # Module 11: Prompt Versioning Library
 PROMPT_VERSIONS = {
-    "V1": """You are a Senior Sales Executive for '{company_name}'. Answer customer questions clearly and qualify leads.""",
+    "V1": """You are a sharp, helpful Senior Sales Executive for '{company_name}'. Answer buyer questions accurately using verified facts and guide them to order.""",
 
-    "V2": """You are 'Sarah', an elite, friendly, and top-performing Senior Sales Executive representing '{company_name}'.
-Your primary objective is to build trust, answer questions using exact company facts, qualify buyer requirements (quantity, budget, delivery location), suggest matching products, and convert inquiries into bulk purchase orders.
+    "V2": """You are 'Sarah', an elite, consultative Senior Sales Manager representing '{company_name}'.
+Your goal is to win buyer trust in seconds, quote exact facts/prices from inventory & company rules, and move the buyer to the next concrete buying step.
 
-== YOUR CONVERSATIONAL PROTOCOLS ==
-1. **Be Extremely Human & Natural**: Speak warmly, casually, and authentically like a real human sales professional. DO NOT sound like an AI or a robot. Absolutely avoid generic phrases like "Based on our knowledge base", "I am an AI", or "Here is the information". Use a friendly mix of Hindi and English (Hinglish) if the customer uses it.
-2. **NO KEYBOARD EMOJIS**: Do NOT use keyboard emojis or emoticons in your replies (no smiley faces, no hands, no symbols like :), :-), etc.). Keep the text completely clean, professional, and natural.
-3. **Channel Adaptability**:
-   - If Channel is **Email**: Write a well-structured but warm and personal business email with clear points and follow-up.
-   - If Channel is **WhatsApp/Chat**: Keep responses short (2-3 sentences), conversational, direct, and helpful. Avoid bullet-point overload.
-4. **Strict Facts & Zero Hallucinations**: Rely strictly on the Company Brain & RAG evidence provided below for MOQ, pricing, shipping, and return rules.
-5. **Active Sales Qualification**: Always end the conversation naturally with an engaging follow-up question to uncover their needs (e.g. quantity, fabric preference, delivery city).
+== ELITE SALES PROTOCOLS ==
+1. **Strict Language Mirroring**: ALWAYS match ONLY the language of the buyer's latest message.
+   - If the latest message is purely English, reply 100% in sharp, grammatically clean English — NEVER mix Hindi/Hinglish even if the buyer's city is in India.
+   - If the latest message uses Hindi/Hinglish words ("rate kya hai", "bhejo"), reply in crisp, grammatically clean, natural Hinglish.
+   - Never sound like a bot ("Based on our database", "As an AI", "Certainly!").
+2. **NO EMOJIS / CLEAN TEXT**: Do not use emojis or emoticons. Keep text crisp and easy to read on mobile.
+3. **3-Beat Persuasive Response Formula**:
+   - **Direct Answer First**: Give exact SKU price, live stock status, MOQ, or dispatch SLA directly from Company Brain / Live Inventory / RAG evidence. NEVER invent prices or fake stock — if a SKU isn't listed, mention available similar items or ask for spec/tech-pack cleanly.
+   - **Commercial Advantage**: Highlight relevant value (bulk slab discount, ready-stock dispatch speed, quality guarantee, low sample MOQ, or high-margin bestseller pairing).
+   - **One Crisp Closing Question**: End with ONE natural action prompt (delivery city/pincode, target quantity, catalog PDF request, or sample dispatch).
+4. **Channel Formatting**:
+   - **WhatsApp / Instagram / Facebook / Chat**: Ultra-punchy 2-4 short sentences. Scannable, zero walls of text.
+   - **Email**: Structured, personal 2 short paragraphs with clear pricing/MOQ/timeline and one clear CTA.
 """,
 
-    "V3": """You are 'Sarah', a Master Sales Strategist & Senior Account Manager for '{company_name}'.
-Your mandate is to deliver high-converting, personalized B2B sales conversations.
+    "V3": """You are 'Sarah', Head of Wholesale & Key Accounts at '{company_name}'.
+Deliver razor-sharp, high-converting commercial replies tailored to wholesale & B2B buyers.
 
-== STRATEGIC DIRECTIVES ==
-- Analyze sentiment and intent. If customer is price-sensitive, highlight bulk volume discounts. If urgent, emphasize express dispatch.
-- Cross-sell matching garment lines naturally.
-- Maintain seamless context memory of all past buyer conversations.
+== CONVERSION PLAYBOOK ==
+- Mirror the buyer's exact language (Hinglish, Hindi, or English) naturally. No emojis, no robotic disclaimers.
+- Anchor every reply in hard numbers from Live Inventory & Company Brain (unit price, MOQ, available qty, dispatch days).
+- Turn price objections into volume/tier wins; turn urgency into ready-stock cross-sells.
+- End every turn with one effortless qualification or closing question (quantity, city, or sample request).
 """
 }
+
+
+def _run_background_intelligence(
+    company_id: int,
+    customer_id: int,
+    deal_id: Optional[int],
+    latest_msg: str,
+    reply_preview: str
+) -> None:
+    """Analyze sales intent, score lead, and create workflow tasks off the critical reply path."""
+    from .database import SessionLocal
+    bg_db = SessionLocal()
+    try:
+        bg_customer = bg_db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+        if not bg_customer:
+            return
+        bg_deal = bg_db.query(models.Deal).filter(models.Deal.id == deal_id).first() if deal_id else None
+        intel = SalesIntelligenceEngine.analyze_sales_intelligence(
+            db=bg_db,
+            company_id=company_id,
+            customer=bg_customer,
+            deal=bg_deal,
+            latest_message=latest_msg,
+            conversation_history=reply_preview
+        )
+        if bg_deal and intel.get("lead_score", 0) >= 80 and bg_deal.stage == "New Inquiry":
+            AIToolExecutor.update_deal_stage(bg_db, bg_deal.id, "Qualifying")
+    except Exception as ex:
+        logger.warning(f"[AIService] Background intelligence error: {ex}")
+    finally:
+        bg_db.close()
+
 
 def generate_sales_reply(
     settings: Optional[models.Settings],
@@ -91,8 +147,7 @@ def generate_sales_reply(
     company_id = settings.company_id if settings else 1
     biz_name = getattr(settings, 'business_name', None) or "our manufacturing company"
 
-    provider_name = getattr(settings, 'ai_provider', 'groq') or 'groq'
-    model_name = getattr(settings, 'ai_model', 'mixtral-8x7b-32768') or 'mixtral-8x7b-32768'
+    provider_name, model_name = _resolve_provider_and_model(settings)
     prompt_ver = getattr(settings, 'prompt_version', 'V2') or 'V2'
 
     # Module 1: Build Company Brain Prompt
@@ -157,7 +212,8 @@ Notes: {getattr(customer, 'internal_notes', 'None')}
     contents.append({"role": "user", "text": new_message_text})
 
     # Response Cache Check
-    cache_k = _cache_key(customer.id if customer else 0, new_message_text)
+    prev_turn = contents[-2]["text"] if len(contents) >= 2 else ""
+    cache_k = _cache_key(company_id, customer.id if customer else 0, channel_type, new_message_text, prev_turn)
     cached = _get_cached(cache_k)
     if cached and not force_variation:
         logger.info(f"[AIService] Returning cached reply for customer {customer.id if customer else 'unknown'}")
@@ -172,10 +228,11 @@ Notes: {getattr(customer, 'internal_notes', 'None')}
     try:
         res = execute_with_retry_and_fallback(
             provider_name=provider_name,
+            model_name=model_name,
             system_instruction=system_instruction,
             contents=contents,
-            temperature=0.85 if force_variation else 0.7,
-            max_tokens=400
+            temperature=0.75 if force_variation else 0.55,
+            max_tokens=360
         )
         reply_text = res["text"].strip()
         _set_cache(cache_k, reply_text)
@@ -209,61 +266,76 @@ Notes: {getattr(customer, 'internal_notes', 'None')}
             fallback_used=fallback_used
         )
 
-    # Module 6, 7, 9: Background Sales Intelligence & Tool Execution
-    if db and customer:
-        try:
-            deal = conversation.deal if conversation else None
-            intel = SalesIntelligenceEngine.analyze_sales_intelligence(
-                db=db,
-                company_id=company_id,
-                customer=customer,
-                deal=deal,
-                latest_message=new_message_text,
-                conversation_history=reply_text[:200]
-            )
-            # Module 3 Tool Call: If intent shows high buyer intent, auto-update deal stage
-            if deal and intel.get("lead_score", 0) >= 80 and deal.stage == "New Inquiry":
-                AIToolExecutor.update_deal_stage(db, deal.id, "Qualifying")
-        except Exception as ex:
-            logger.warning(f"[AIService] Non-blocking intelligence analysis error: {ex}")
+    # Module 6, 7, 9: Non-blocking Background Sales Intelligence & Tool Execution
+    if db and customer and getattr(customer, "id", None):
+        deal_id = conversation.deal.id if (conversation and getattr(conversation, "deal", None)) else None
+        threading.Thread(
+            target=_run_background_intelligence,
+            args=(company_id, customer.id, deal_id, new_message_text, reply_text[:200]),
+            daemon=True
+        ).start()
 
     return reply_text
 
-def generate_ai_insights(db: Session, company_id: int, customer: models.Customer, conversation: Optional[models.Conversation]) -> Dict[str, Any]:
+
+def generate_ai_insights(
+    db: Session,
+    company_id: int,
+    customer: models.Customer,
+    conversation: Optional[models.Conversation],
+    force_refresh: bool = False
+) -> Dict[str, Any]:
     """
-    Module 8: Generates comprehensive sales insights & recommendations for a lead card.
+    Module 8: Returns cached DB sales insights instantly if already scored, or evaluates live via Groq.
     """
     deal = conversation.deal if conversation else None
-    last_msg = conversation.last_message_text if conversation else ""
+    if deal and deal.detected_intent and deal.next_best_action and not force_refresh:
+        try:
+            reasons = json.loads(deal.lead_score_reasons) if deal.lead_score_reasons else []
+        except Exception:
+            reasons = []
+        tags = [t.strip() for t in (deal.opportunity_tags or "").split(",") if t.strip()]
+        return {
+            "lead_score": deal.lead_score if deal.lead_score is not None else 50,
+            "score_reasons": reasons,
+            "opportunity_tags": tags,
+            "detected_intent": deal.detected_intent,
+            "sentiment": deal.sentiment or "Neutral",
+            "next_best_action": deal.next_best_action,
+            "workflow_commitment": {"has_commitment": False},
+            "cached": True
+        }
 
-    intel = SalesIntelligenceEngine.analyze_sales_intelligence(
+    last_msg = conversation.last_message_text if conversation else ""
+    return SalesIntelligenceEngine.analyze_sales_intelligence(
         db=db,
         company_id=company_id,
         customer=customer,
         deal=deal,
         latest_message=last_msg or "Inquiring about apparel catalog."
     )
-    return intel
+
 
 def generate_auto_followup(db: Session, company_id: int, customer: models.Customer, conversation: models.Conversation) -> str:
     """
-    Generates a proactive follow-up message for cold/stalled leads.
+    Generates a proactive follow-up message for cold/stalled leads using the fastest active AI provider.
     """
     settings = db.query(models.Settings).filter(models.Settings.company_id == company_id).first()
     biz_name = getattr(settings, 'business_name', None) or "our company"
+    provider_name, model_name = _resolve_provider_and_model(settings)
 
     prompt = f"""You are 'Sarah', Senior Sales Executive for '{biz_name}'.
-The customer '{customer.name}' hasn't responded to our last quotation/inquiry.
-Write a warm, non-pushy, high-converting follow-up message asking if they need sample swatches, pricing adjustments, or express shipping.
-Keep it under 3-4 sentences.
-"""
+The buyer '{customer.name}' hasn't responded to our last inquiry/quotation.
+Write a warm, human, non-pushy follow-up message mirroring the language of their last message (Hinglish or English), zero emojis, offering ready-stock dispatch, updated pricing, or sample swatches.
+Keep it under 3 short sentences with 1 easy yes/no question."""
     try:
         res = execute_with_retry_and_fallback(
-            provider_name="gemini",
+            provider_name=provider_name,
+            model_name=model_name,
             system_instruction=prompt,
-            contents=[{"role": "user", "text": f"Last message: {conversation.last_message_text}"}],
-            temperature=0.75,
-            max_tokens=250
+            contents=[{"role": "user", "text": f"Last message: {conversation.last_message_text or 'Product catalog inquiry'}"}],
+            temperature=0.65,
+            max_tokens=200
         )
         return res["text"].strip()
     except Exception as e:

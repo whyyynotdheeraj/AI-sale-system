@@ -126,8 +126,8 @@ class Settings(Base):
     greeting_message = Column(String, default="Hello! Thank you for contacting us. How can I help you today?")
     ai_reply_delay = Column(Integer, default=1)  # seconds
     max_followups = Column(Integer, default=3)
-    ai_provider = Column(String, default="gemini") # gemini, openai, anthropic, groq, openrouter
-    ai_model = Column(String, default="gemini-flash-latest")
+    ai_provider = Column(String, default="groq") # gemini, openai, anthropic, groq, openrouter
+    ai_model = Column(String, default="qwen/qwen3.8-27b")
     prompt_version = Column(String, default="V2") # V1, V2, V3
     
     # Notifications
@@ -152,6 +152,10 @@ class Settings(Base):
     location = Column(String, nullable=True)
     owner_sales_strategy = Column(Text, nullable=True)
     catalog_summary = Column(Text, nullable=True)
+    invoice_prefix = Column(String, default="INV")
+    upi_id = Column(String, nullable=True)
+    bank_details = Column(Text, nullable=True)
+    invoice_terms = Column(Text, nullable=True)
 
     # Integrations
     gmail_address = Column(String, nullable=True)
@@ -259,4 +263,75 @@ class StockMovement(Base):
     reason = Column(String)
     reference_deal_id = Column(Integer, nullable=True, index=True)
     created_at = Column(String)
+
+
+class Invoice(Base):
+    """Full GST Tax Invoice, Proforma Bill, Estimate, or Credit Note."""
+    __tablename__ = "invoices"
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
+    deal_id = Column(Integer, ForeignKey("deals.id"), nullable=True)
+
+    invoice_number = Column(String, index=True)
+    bill_type = Column(String, default="Tax Invoice")  # Tax Invoice, Proforma Invoice, Estimate, Credit Note
+    status = Column(String, default="Unpaid")  # Unpaid, Partial, Paid, Overdue, Cancelled
+    issue_date = Column(String)
+    due_date = Column(String, nullable=True)
+
+    buyer_name = Column(String)
+    buyer_company = Column(String, nullable=True)
+    buyer_phone = Column(String, nullable=True)
+    buyer_email = Column(String, nullable=True)
+    buyer_gstin = Column(String, nullable=True)
+    buyer_address = Column(Text, nullable=True)
+    place_of_supply = Column(String, nullable=True)
+
+    currency = Column(String, default="INR")
+    tax_mode = Column(String, default="cgst_sgst")  # cgst_sgst, igst, no_tax
+    round_off_enabled = Column(Boolean, default=True)
+
+    subtotal = Column(Float, default=0.0)
+    discount_percent = Column(Float, default=0.0)
+    discount_amount = Column(Float, default=0.0)
+    tax_total = Column(Float, default=0.0)
+    cgst_total = Column(Float, default=0.0)
+    sgst_total = Column(Float, default=0.0)
+    igst_total = Column(Float, default=0.0)
+    shipping_charge = Column(Float, default=0.0)
+    round_off = Column(Float, default=0.0)
+    grand_total = Column(Float, default=0.0)
+    amount_paid = Column(Float, default=0.0)
+    balance_due = Column(Float, default=0.0)
+    amount_in_words = Column(String, nullable=True)
+
+    upi_id = Column(String, nullable=True)
+    payment_terms = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
+    terms_and_conditions = Column(Text, nullable=True)
+    stock_deducted = Column(Boolean, default=False)
+    created_at = Column(String)
+    updated_at = Column(String)
+
+    items = relationship("InvoiceItem", back_populates="invoice", cascade="all, delete-orphan")
+
+
+class InvoiceItem(Base):
+    """Line item belonging to an Invoice/Bill."""
+    __tablename__ = "invoice_items"
+    id = Column(Integer, primary_key=True, index=True)
+    invoice_id = Column(Integer, ForeignKey("invoices.id"), index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=True)
+    sku = Column(String, nullable=True)
+    name = Column(String)
+    hsn_sac = Column(String, nullable=True)
+    unit = Column(String, default="pcs")
+    qty = Column(Float, default=1.0)
+    unit_price = Column(Float, default=0.0)
+    discount_pct = Column(Float, default=0.0)
+    tax_rate = Column(Float, default=0.0)
+    tax_amount = Column(Float, default=0.0)
+    line_total = Column(Float, default=0.0)
+
+    invoice = relationship("Invoice", back_populates="items")
 
