@@ -353,6 +353,11 @@ def run_auto_migrations(engine):
                 payment_terms TEXT,
                 notes TEXT,
                 terms_and_conditions TEXT,
+                template_style VARCHAR DEFAULT 'classic_indigo',
+                seller_name VARCHAR,
+                seller_gstin VARCHAR,
+                seller_address TEXT,
+                seller_phone VARCHAR,
                 stock_deducted BOOLEAN DEFAULT FALSE,
                 created_at VARCHAR,
                 updated_at VARCHAR
@@ -475,5 +480,15 @@ def run_auto_migrations(engine):
         ]
         for col, definition in settings_cols:
             _add_column_if_missing(conn, is_sqlite, "settings", col, definition)
+
+        # — invoices table —
+        for col, definition in [
+            ("template_style", "VARCHAR DEFAULT 'classic_indigo'"),
+            ("seller_name",    "VARCHAR"),
+            ("seller_gstin",   "VARCHAR"),
+            ("seller_address", "TEXT"),
+            ("seller_phone",   "VARCHAR"),
+        ]:
+            _add_column_if_missing(conn, is_sqlite, "invoices", col, definition)
 
     logger.info("[AutoMigrate] ─── Migration complete ───")

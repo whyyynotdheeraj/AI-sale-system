@@ -414,6 +414,11 @@ class InvoiceCreate(BaseModel):
     payment_terms: Optional[str] = None
     notes: Optional[str] = None
     terms_and_conditions: Optional[str] = None
+    template_style: Optional[str] = "classic_indigo"
+    seller_name: Optional[str] = None
+    seller_gstin: Optional[str] = None
+    seller_address: Optional[str] = None
+    seller_phone: Optional[str] = None
     deduct_stock: Optional[bool] = False
     items: List[InvoiceItemIn] = []
 
@@ -440,6 +445,11 @@ class InvoiceUpdate(BaseModel):
     payment_terms: Optional[str] = None
     notes: Optional[str] = None
     terms_and_conditions: Optional[str] = None
+    template_style: Optional[str] = None
+    seller_name: Optional[str] = None
+    seller_gstin: Optional[str] = None
+    seller_address: Optional[str] = None
+    seller_phone: Optional[str] = None
     deduct_stock: Optional[bool] = None
     items: Optional[List[InvoiceItemIn]] = None
 

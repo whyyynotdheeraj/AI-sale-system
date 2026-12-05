@@ -5,8 +5,11 @@
 (() => {
     let billingProducts = [];
     let billingCustomers = [];
+    let savedBuyerProfiles = [];
+    let lastMatchedBuyerProfile = null;
+    let selectedTemplate = 'classic_indigo';
     let sellerMeta = {
-        business_name: 'AI Sale OS',
+        business_name: 'My Business',
         business_logo: '',
         business_address: '',
         business_phone: '',
@@ -15,12 +18,25 @@
         invoice_prefix: 'INV',
         upi_id: '',
         bank_details: '',
-        invoice_terms: ''
+        invoice_terms: '',
+        currency: 'INR',
+        payment_terms: ''
     };
     let currentFilter = 'all';
     let currentEditingId = null;
     let currentItems = [];
     let allInvoicesCache = [];
+
+    const TEMPLATE_CATALOG = {
+        classic_indigo: { label: 'Classic Executive', primary: '#4f46e5', dark: '#1e1b4b', tint: '#eef2ff', mode: 'standard' },
+        gst_formal:     { label: 'Indian GST Tally Box', primary: '#0f172a', dark: '#0f172a', tint: '#f8fafc', mode: 'gst_box' },
+        modern_stripe:  { label: 'Teal Accent Modern', primary: '#0d9488', dark: '#134e4a', tint: '#f0fdfa', mode: 'stripe' },
+        luxury_gold:    { label: 'Royal Gold & Navy', primary: '#b45309', dark: '#0f172a', tint: '#fffbeb', mode: 'luxury' },
+        minimal_swiss:  { label: 'Swiss Minimal Clean', primary: '#0f172a', dark: '#0f172a', tint: '#ffffff', mode: 'swiss' },
+        corporate_slate:{ label: 'Enterprise Slate', primary: '#334155', dark: '#1e293b', tint: '#f1f5f9', mode: 'corporate' },
+        warm_retail:    { label: 'Boutique Coral', primary: '#e11d48', dark: '#881337', tint: '#fff1f2', mode: 'retail' },
+        thermal_pos:    { label: '80mm Counter Slip', primary: '#0f172a', dark: '#0f172a', tint: '#ffffff', mode: 'thermal' }
+    };
 
     const $ = (id) => document.getElementById(id);
     const toast = (msg, type = 'success') => {
@@ -30,8 +46,7 @@
     const curSymbol = (c) => ((c || 'INR').toUpperCase() === 'USD' ? '$' : '₹');
 
     function todayISO(offsetDays = 0) {
-        const d = new Date(Date.now() + offsetDays * 86400000);
-        return d.toISOString().slice(0, 10);
+        return new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
     }
 
     // ── Indian / Currency Number to Words ──────────────────────
@@ -70,17 +85,38 @@
         return `${w} Only`;
     }
 
-    // ── Load Seller Context, Live Products & Customers ─────────
+    function setActiveTemplate(tplKey, shouldRender = true) {
+        selectedTemplate = TEMPLATE_CATALOG[tplKey] ? tplKey : 'classic_indigo';
+        const picker = $('bill-template-picker');
+        if (picker) {
+            picker.querySelectorAll('.bill-tpl-pill').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.tpl === selectedTemplate);
+            });
+        }
+        const lbl = $('bill-active-tpl-label');
+        if (lbl) lbl.textContent = TEMPLATE_CATALOG[selectedTemplate].label;
+        if (shouldRender) renderA4Preview();
+    }
+
+    // ── Load Seller Context, Live Products, CRM & Buyer History ─
     async function loadStudioCatalogs() {
         try {
-            const [settRes, brainRes, prodRes] = await Promise.all([
+            const [settRes, brainRes, prodRes, buyersRes, profRes] = await Promise.all([
                 fetch('/settings'),
                 fetch('/api/company-brain'),
-                fetch('/api/products')
+                fetch('/api/products'),
+                fetch('/api/invoices/buyer-profiles'),
+                fetch('/admin/profile')
             ]);
+            let accountCompany = '';
+            if (profRes.ok) {
+                const prof = await profRes.json();
+                accountCompany = prof.company_name || '';
+            }
             if (settRes.ok) {
                 const s = await settRes.json();
-                sellerMeta.business_name = s.business_name || sellerMeta.business_name;
+                const usableBiz = (s.business_name && s.business_name !== 'Garment Manufacturer') ? s.business_name : '';
+                sellerMeta.business_name = usableBiz || accountCompany || s.business_name || 'My Business';
                 sellerMeta.business_logo = s.business_logo || '';
                 sellerMeta.business_address = s.business_address || s.location || '';
                 sellerMeta.business_phone = s.business_phone || '';
@@ -109,20 +145,74 @@
                     ).join('');
                 }
             }
+            if (buyersRes.ok) {
+                const bData = await buyersRes.json();
+                savedBuyerProfiles = bData.buyers || [];
+            }
         } catch (e) {
             console.warn('[Billing] Catalog preload failed:', e);
         }
 
-        // Sync CRM customers dropdown
+        // Populate Buyer Datalist + Grouped Dropdown (Past Billed Buyers + CRM Leads)
+        const buyerDl = $('bill-buyer-datalist');
+        if (buyerDl) {
+            buyerDl.innerHTML = savedBuyerProfiles.map(b =>
+                `<option value="${esc(b.buyer_name)}">${esc(b.buyer_company || b.buyer_gstin || b.buyer_phone || 'Repeat Buyer')}</option>`
+            ).join('');
+        }
+
         const custList = typeof window.getBillingCustomerList === 'function' ? window.getBillingCustomerList() : [];
         billingCustomers = custList || [];
         const sel = $('bill-customer-select');
         if (sel) {
             const prev = sel.value;
-            sel.innerHTML = `<option value="">-- Walk-in / Manual Buyer --</option>` +
-                billingCustomers.map(c => `<option value="${c.id}">${esc(c.name)}${c.buyer_company_name ? ' (' + esc(c.buyer_company_name) + ')' : ''}</option>`).join('');
+            let optsHtml = `<option value="">-- Walk-in / New Buyer --</option>`;
+            if (savedBuyerProfiles.length) {
+                optsHtml += `<optgroup label="Previously Billed Buyers (Fast Auto-Fill)">` +
+                    savedBuyerProfiles.map((b, idx) =>
+                        `<option value="bp:${idx}">${esc(b.buyer_name)}${b.buyer_company ? ' (' + esc(b.buyer_company) + ')' : ''}${b.bill_count > 1 ? ' · ' + b.bill_count + ' bills' : ''}</option>`
+                    ).join('') + `</optgroup>`;
+            }
+            if (billingCustomers.length) {
+                optsHtml += `<optgroup label="CRM Customers / Leads">` +
+                    billingCustomers.map(c =>
+                        `<option value="${c.id}">${esc(c.name)}${c.buyer_company_name ? ' (' + esc(c.buyer_company_name) + ')' : ''}</option>`
+                    ).join('') + `</optgroup>`;
+            }
+            sel.innerHTML = optsHtml;
             if (prev) sel.value = prev;
         }
+    }
+
+    function applyBuyerProfileToForm(profile, cloneItems = false) {
+        if (!profile) return;
+        lastMatchedBuyerProfile = profile;
+        if ($('bill-buyer-name')) $('bill-buyer-name').value = profile.buyer_name || '';
+        if ($('bill-buyer-company')) $('bill-buyer-company').value = profile.buyer_company || '';
+        if ($('bill-buyer-gstin')) $('bill-buyer-gstin').value = profile.buyer_gstin || '';
+        if ($('bill-buyer-phone')) $('bill-buyer-phone').value = profile.buyer_phone || '';
+        if ($('bill-buyer-address')) $('bill-buyer-address').value = profile.buyer_address || '';
+        if ($('bill-place-supply')) $('bill-place-supply').value = profile.place_of_supply || '';
+        if (profile.tax_mode && $('bill-tax-mode')) $('bill-tax-mode').value = profile.tax_mode;
+        if (profile.upi_id && $('bill-upi-id')) $('bill-upi-id').value = profile.upi_id;
+        if (profile.payment_terms && $('bill-payment-terms')) $('bill-payment-terms').value = profile.payment_terms;
+        if (profile.terms_and_conditions && $('bill-terms')) $('bill-terms').value = profile.terms_and_conditions;
+        if (profile.template_style) setActiveTemplate(profile.template_style, false);
+
+        const cloneBtn = $('bill-clone-last-items-btn');
+        if (cloneBtn && profile.last_items && profile.last_items.length) {
+            cloneBtn.style.display = 'inline-flex';
+            cloneBtn.innerHTML = `<i class="fa-solid fa-rotate-left"></i> Load Last Items (${esc(profile.last_invoice_number || 'Prev')})`;
+        } else if (cloneBtn) {
+            cloneBtn.style.display = 'none';
+        }
+
+        if (cloneItems && profile.last_items && profile.last_items.length) {
+            currentItems = profile.last_items.map(it => ({ ...it }));
+            calculateLiveSummary();
+            renderItemsRows();
+        }
+        renderA4Preview();
     }
 
     // ── Live Financial Calculation ─────────────────────────────
@@ -196,7 +286,7 @@
                         ${[0, 5, 12, 18, 28].map(r => `<option value="${r}" ${Number(it.tax_rate) === r ? 'selected' : ''}>${r}%</option>`).join('')}
                     </select>
                 </td>
-                <td class="bi-row-total" style="text-align:right;font-weight:700;white-space:nowrap;">${sym}${Number(it.line_total || 0).toLocaleString()}</td>
+                <td class="bi-row-total" style="text-align:right;font-weight:700;white-space:nowrap;">${sym}${Number(it.line_total || 0).toLocaleString('en-IN')}</td>
                 <td style="text-align:center;">
                     <button type="button" class="btn-icon bi-del" style="color:#ef4444;padding:2px 5px;" title="Remove item"><i class="fa-solid fa-xmark"></i></button>
                 </td>
@@ -223,7 +313,7 @@
                     tr.querySelector('.bi-price').value = item.unit_price;
                 }
                 const calc = calculateLiveSummary();
-                tr.querySelector('.bi-row-total').textContent = `${curSymbol(calc.currency)}${Number(item.line_total || 0).toLocaleString()}`;
+                tr.querySelector('.bi-row-total').textContent = `${curSymbol(calc.currency)}${Number(item.line_total || 0).toLocaleString('en-IN')}`;
                 renderA4Preview(calc);
             });
 
@@ -231,7 +321,7 @@
                 tr.querySelector(cls).addEventListener(isSelect ? 'change' : 'input', (e) => {
                     item[key] = isSelect ? parseFloat(e.target.value) : (e.target.value === '' ? 0 : parseFloat(e.target.value));
                     const calc = calculateLiveSummary();
-                    tr.querySelector('.bi-row-total').textContent = `${curSymbol(calc.currency)}${Number(item.line_total || 0).toLocaleString()}`;
+                    tr.querySelector('.bi-row-total').textContent = `${curSymbol(calc.currency)}${Number(item.line_total || 0).toLocaleString('en-IN')}`;
                     renderA4Preview(calc);
                 });
             };
@@ -254,26 +344,145 @@
         });
     }
 
-    // ── Live A4 Print-Ready Preview Renderer ───────────────────
+    // ── Multi-Design Bill Preview Renderer (8 Distinct Templates) ─
+    function getPreviewContext(preCalc) {
+        const s = preCalc || calculateLiveSummary();
+        const sym = curSymbol(s.currency);
+        const sName = ($('bill-seller-name')?.value || '').trim() || sellerMeta.business_name || 'My Business';
+        const sGstin = ($('bill-seller-gstin')?.value || '').trim().toUpperCase() || sellerMeta.gst_number || '';
+        const sPhone = ($('bill-seller-phone')?.value || '').trim() || sellerMeta.business_phone || '';
+        const sAddr = ($('bill-seller-address')?.value || '').trim() || sellerMeta.business_address || '';
+        const invNo = $('bill-number')?.value || 'INV-2026-0001';
+        const upiId = ($('bill-upi-id')?.value || '').trim();
+        const upiAmount = s.balanceDue > 0 ? s.balanceDue : s.grandTotal;
+        const upiDeepLink = upiId
+            ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(sName)}&am=${upiAmount}&cu=${s.currency}&tn=${encodeURIComponent(invNo)}`
+            : '';
+        const qrImgUrl = upiDeepLink
+            ? `https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(upiDeepLink)}`
+            : '';
+
+        return {
+            s, sym,
+            tpl: TEMPLATE_CATALOG[selectedTemplate] || TEMPLATE_CATALOG.classic_indigo,
+            billType: $('bill-type')?.value || 'Tax Invoice',
+            invNo,
+            issueDate: $('bill-issue-date')?.value || todayISO(),
+            dueDate: $('bill-due-date')?.value || '',
+            seller: { name: sName, gstin: sGstin, phone: sPhone, addr: sAddr, logo: sellerMeta.business_logo, bank: sellerMeta.bank_details },
+            buyer: {
+                name: $('bill-buyer-name')?.value || 'Customer Name',
+                company: $('bill-buyer-company')?.value || '',
+                phone: $('bill-buyer-phone')?.value || '',
+                gstin: ($('bill-buyer-gstin')?.value || '').toUpperCase(),
+                addr: $('bill-buyer-address')?.value || '',
+                pos: $('bill-place-supply')?.value || ''
+            },
+            upiId, upiAmount, qrImgUrl,
+            payTerms: $('bill-payment-terms')?.value || '',
+            notes: $('bill-notes')?.value || '',
+            terms: $('bill-terms')?.value || '',
+            validRows: currentItems.filter(it => (it.name || '').trim() || Number(it.unit_price) > 0)
+        };
+    }
+
+    function renderSummaryBlock(ctx, boxStyle) {
+        const { s, sym } = ctx;
+        return `
+            <div style="${boxStyle}">
+                <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>Subtotal:</span><span>${sym}${s.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                ${s.discountAmount > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;color:#059669;"><span>Discount (${s.discPct}%):</span><span>-${sym}${s.discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
+                ${s.taxMode === 'cgst_sgst' && s.taxTotal > 0 ? `
+                    <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>CGST:</span><span>${sym}${s.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>SGST:</span><span>${sym}${s.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                ` : ''}
+                ${s.taxMode === 'igst' && s.igst > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>IGST:</span><span>${sym}${s.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
+                ${s.shipping > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>Shipping:</span><span>${sym}${s.shipping.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
+                ${s.roundOff !== 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;color:#64748b;"><span>Round Off:</span><span>${s.roundOff > 0 ? '+' : ''}${s.roundOff.toFixed(2)}</span></div>` : ''}
+                <div style="display:flex;justify-content:space-between;border-top:1.5px solid ${ctx.tpl.dark};padding-top:5px;margin-top:4px;font-weight:800;font-size:13px;color:${ctx.tpl.dark};">
+                    <span>Grand Total:</span><span>${sym}${s.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+                ${s.paid > 0 ? `
+                    <div style="display:flex;justify-content:space-between;margin-top:4px;color:#059669;"><span>Paid:</span><span>${sym}${s.paid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                    <div style="display:flex;justify-content:space-between;font-weight:700;color:#dc2626;"><span>Balance Due:</span><span>${sym}${s.balanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    function renderUpiCard(ctx) {
+        if (!ctx.upiId) return '';
+        return `
+            <div style="display:flex;gap:8px;align-items:center;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;background:#f8fafc;margin-top:6px;">
+                <img src="${ctx.qrImgUrl}" alt="UPI QR" style="width:58px;height:58px;border-radius:4px;background:#fff;" onerror="this.style.display='none'">
+                <div>
+                    <div style="font-size:9px;font-weight:800;color:${ctx.tpl.primary};">SCAN &amp; PAY VIA UPI</div>
+                    <div style="font-size:10px;font-weight:700;color:#0f172a;">${esc(ctx.upiId)}</div>
+                    <div style="font-size:9px;color:#64748b;">GPay / PhonePe (${ctx.sym}${ctx.upiAmount.toLocaleString('en-IN')})</div>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderThermalSlip(ctx) {
+        const { s, sym, seller, buyer } = ctx;
+        const rows = ctx.validRows.length
+            ? ctx.validRows.map(it => `
+                <div style="border-bottom:1px dashed #cbd5e1;padding:4px 0;">
+                    <div style="font-weight:700;">${esc(it.name || 'Item')}${it.sku ? ` (${esc(it.sku)})` : ''}</div>
+                    <div style="display:flex;justify-content:space-between;font-size:10.5px;">
+                        <span>${Number(it.qty || 0)} ${esc(it.unit)} x ${sym}${Number(it.unit_price || 0)} ${s.taxMode !== 'no_tax' ? `(+${Number(it.tax_rate || 0)}% GST)` : ''}</span>
+                        <strong>${sym}${Number(it.line_total || 0).toFixed(2)}</strong>
+                    </div>
+                </div>
+            `).join('')
+            : `<div style="padding:10px 0;text-align:center;color:#94a3b8;">Add items to preview slip...</div>`;
+
+        return `
+            <div style="max-width:340px;margin:0 auto;font-family:'Courier New',monospace;color:#0f172a;">
+                <div style="text-align:center;border-bottom:1.5px dashed #0f172a;padding-bottom:8px;margin-bottom:8px;">
+                    <div style="font-size:15px;font-weight:800;text-transform:uppercase;">${esc(seller.name)}</div>
+                    ${seller.addr ? `<div style="font-size:10px;">${esc(seller.addr)}</div>` : ''}
+                    ${seller.gstin ? `<div style="font-size:10px;">GSTIN: ${esc(seller.gstin)}</div>` : ''}
+                    ${seller.phone ? `<div style="font-size:10px;">Ph: ${esc(seller.phone)}</div>` : ''}
+                </div>
+                <div style="text-align:center;font-weight:800;font-size:12px;margin-bottom:6px;">*** ${esc(ctx.billType.toUpperCase())} ***</div>
+                <div style="font-size:10.5px;border-bottom:1px dashed #0f172a;padding-bottom:6px;margin-bottom:6px;">
+                    <div><strong>Bill No:</strong> ${esc(ctx.invNo)} | <strong>Date:</strong> ${esc(ctx.issueDate)}</div>
+                    <div><strong>Customer:</strong> ${esc(buyer.name)}${buyer.company ? ` (${esc(buyer.company)})` : ''}</div>
+                    ${buyer.gstin ? `<div><strong>Buyer GST:</strong> ${esc(buyer.gstin)}</div>` : ''}
+                </div>
+                <div style="margin-bottom:8px;">${rows}</div>
+                <div style="border-top:1.5px dashed #0f172a;padding-top:6px;font-size:11px;">
+                    <div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><span>${sym}${s.subtotal.toFixed(2)}</span></div>
+                    ${s.discountAmount > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount:</span><span>-${sym}${s.discountAmount.toFixed(2)}</span></div>` : ''}
+                    ${s.taxTotal > 0 ? `<div style="display:flex;justify-content:space-between;"><span>GST Tax:</span><span>${sym}${s.taxTotal.toFixed(2)}</span></div>` : ''}
+                    ${s.shipping > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Shipping:</span><span>${sym}${s.shipping.toFixed(2)}</span></div>` : ''}
+                    <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:800;border-top:1px dashed #0f172a;margin-top:4px;padding-top:4px;">
+                        <span>TOTAL:</span><span>${sym}${s.grandTotal.toFixed(2)}</span>
+                    </div>
+                    ${s.paid > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Paid / Bal:</span><span>${sym}${s.paid.toFixed(0)} / ${sym}${s.balanceDue.toFixed(0)}</span></div>` : ''}
+                </div>
+                ${ctx.upiId ? `<div style="text-align:center;margin-top:10px;border-top:1px dashed #0f172a;padding-top:8px;"><img src="${ctx.qrImgUrl}" style="width:82px;height:82px;"><div style="font-size:10px;font-weight:700;">UPI: ${esc(ctx.upiId)}</div></div>` : ''}
+                <div style="text-align:center;font-size:10px;margin-top:10px;">--- Thank You for Your Business! ---</div>
+            </div>
+        `;
+    }
+
     function renderA4Preview(preCalc) {
         const preview = $('bill-a4-preview');
         if (!preview) return;
-        const s = preCalc || calculateLiveSummary();
-        const sym = curSymbol(s.currency);
-        const billType = $('bill-type')?.value || 'Tax Invoice';
-        const invNo = $('bill-number')?.value || 'INV-2026-0001';
-        const issueDate = $('bill-issue-date')?.value || todayISO();
-        const dueDate = $('bill-due-date')?.value || '';
-        const buyerName = $('bill-buyer-name')?.value || 'Customer Name';
-        const buyerCompany = $('bill-buyer-company')?.value || '';
-        const buyerPhone = $('bill-buyer-phone')?.value || '';
-        const buyerGstin = ($('bill-buyer-gstin')?.value || '').toUpperCase();
-        const buyerAddr = $('bill-buyer-address')?.value || '';
-        const pos = $('bill-place-supply')?.value || '';
-        const upiId = ($('bill-upi-id')?.value || '').trim();
-        const payTerms = $('bill-payment-terms')?.value || '';
-        const notes = $('bill-notes')?.value || '';
-        const terms = $('bill-terms')?.value || '';
+        const ctx = getPreviewContext(preCalc);
+        const { s, sym, tpl, seller, buyer } = ctx;
+
+        // Reset paper wrapper width cleanly (narrow for 80mm thermal slip, full A4 width otherwise)
+        preview.style.maxWidth = tpl.mode === 'thermal' ? '375px' : '580px';
+        preview.style.padding = tpl.mode === 'gst_box' ? '16px 18px' : '22px 24px';
+
+        if (tpl.mode === 'thermal') {
+            preview.innerHTML = renderThermalSlip(ctx);
+            return;
+        }
 
         const stampColors = {
             Paid: 'border:#10b981;color:#059669;background:rgba(16,185,129,0.08);',
@@ -281,148 +490,150 @@
             Unpaid: 'border:#ef4444;color:#dc2626;background:rgba(239,68,68,0.08);'
         };
 
-        const upiAmount = s.balanceDue > 0 ? s.balanceDue : s.grandTotal;
-        const upiDeepLink = upiId
-            ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(sellerMeta.business_name)}&am=${upiAmount}&cu=${s.currency}&tn=${encodeURIComponent(invNo)}`
-            : '';
-        const qrImgUrl = upiDeepLink
-            ? `https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(upiDeepLink)}`
-            : '';
+        const isBoxed = tpl.mode === 'gst_box';
+        const isDarkHeader = tpl.mode === 'luxury' || tpl.mode === 'corporate' || tpl.mode === 'retail';
+        const isSwiss = tpl.mode === 'swiss';
+        const isStripe = tpl.mode === 'stripe';
 
-        const validRows = currentItems.filter(it => (it.name || '').trim() || Number(it.unit_price) > 0);
-        const itemsHtml = validRows.length
-            ? validRows.map((it, idx) => `
-                <tr style="border-bottom:1px solid #e2e8f0;">
-                    <td style="padding:6px 4px;text-align:center;color:#64748b;">${idx + 1}</td>
-                    <td style="padding:6px 5px;">
+        const cellBorder = isBoxed ? 'border:1px solid #0f172a;' : 'border-bottom:1px solid #e2e8f0;';
+        const thBg = isSwiss ? 'background:#fff;color:#0f172a;border-top:2px solid #0f172a;border-bottom:2px solid #0f172a;'
+            : (isBoxed ? 'background:#f1f5f9;color:#0f172a;border:1px solid #0f172a;'
+                : `background:${tpl.dark};color:#fff;`);
+
+        const itemsHtml = ctx.validRows.length
+            ? ctx.validRows.map((it, idx) => `
+                <tr style="${idx % 2 === 1 && tpl.mode === 'corporate' ? 'background:#f8fafc;' : ''}">
+                    <td style="padding:6px 4px;text-align:center;${cellBorder}">${idx + 1}</td>
+                    <td style="padding:6px 5px;${cellBorder}">
                         <div style="font-weight:600;color:#0f172a;">${esc(it.name || 'Item')}</div>
-                        ${it.sku ? `<div style="font-size:9.5px;color:#64748b;">SKU: ${esc(it.sku)}</div>` : ''}
+                        ${it.sku ? `<div style="font-size:9px;color:#64748b;">SKU: ${esc(it.sku)}</div>` : ''}
                     </td>
-                    <td style="padding:6px 4px;text-align:center;color:#475569;">${esc(it.hsn_sac || '-')}</td>
-                    <td style="padding:6px 4px;text-align:right;">${Number(it.qty || 0)} ${esc(it.unit || 'pcs')}</td>
-                    <td style="padding:6px 4px;text-align:right;">${sym}${Number(it.unit_price || 0).toLocaleString()}</td>
-                    <td style="padding:6px 4px;text-align:center;">${s.taxMode === 'no_tax' ? '0%' : Number(it.tax_rate || 0) + '%'}</td>
-                    <td style="padding:6px 5px;text-align:right;font-weight:700;">${sym}${Number(it.line_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td style="padding:6px 4px;text-align:center;${cellBorder}">${esc(it.hsn_sac || '-')}</td>
+                    <td style="padding:6px 4px;text-align:right;${cellBorder}">${Number(it.qty || 0)} ${esc(it.unit || 'pcs')}</td>
+                    <td style="padding:6px 4px;text-align:right;${cellBorder}">${sym}${Number(it.unit_price || 0).toLocaleString('en-IN')}</td>
+                    <td style="padding:6px 4px;text-align:center;${cellBorder}">${s.taxMode === 'no_tax' ? '0%' : Number(it.tax_rate || 0) + '%'}</td>
+                    <td style="padding:6px 5px;text-align:right;font-weight:700;${cellBorder}">${sym}${Number(it.line_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 </tr>
             `).join('')
-            : `<tr><td colspan="7" style="padding:14px;text-align:center;color:#94a3b8;">Add items on the left to preview bill lines...</td></tr>`;
+            : `<tr><td colspan="7" style="padding:14px;text-align:center;color:#94a3b8;${cellBorder}">Add items on the left to preview bill lines...</td></tr>`;
+
+        const headerWrapperStyle = isDarkHeader
+            ? `background:${tpl.dark};color:#ffffff;margin:-22px -24px 14px -24px;padding:18px 24px;border-bottom:4px solid ${tpl.primary};`
+            : (isStripe
+                ? `border-left:7px solid ${tpl.primary};background:${tpl.tint};padding:12px 14px;border-radius:0 8px 8px 0;margin-bottom:14px;`
+                : (isBoxed
+                    ? `border:1.5px solid #0f172a;padding:10px 12px;margin-bottom:10px;background:#ffffff;`
+                    : `border-bottom:2px solid ${tpl.primary};padding-bottom:12px;margin-bottom:12px;`));
+
+        const titleColor = isDarkHeader ? (tpl.mode === 'luxury' ? '#fbbf24' : '#ffffff') : tpl.primary;
+        const subTextColor = isDarkHeader ? '#cbd5e1' : '#475569';
+        const brandNameColor = isDarkHeader ? '#ffffff' : tpl.dark;
+        const fontFamilyHead = tpl.mode === 'luxury' ? 'Georgia, serif' : 'inherit';
+
+        const outerWrapStart = isBoxed ? `<div style="border:2px solid #0f172a;padding:10px;">` : (isStripe ? `<div style="border-left:4px solid ${tpl.primary};padding-left:10px;">` : `<div>`);
 
         preview.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #4f46e5;padding-bottom:12px;margin-bottom:12px;gap:10px;">
-                <div style="display:flex;gap:10px;align-items:flex-start;">
-                    ${sellerMeta.business_logo ? `<img src="${esc(sellerMeta.business_logo)}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;border:1px solid #e2e8f0;">` : ''}
-                    <div>
-                        <div style="font-size:15px;font-weight:800;color:#1e1b4b;letter-spacing:-0.01em;">${esc(sellerMeta.business_name)}</div>
-                        ${sellerMeta.business_address ? `<div style="font-size:10px;color:#475569;max-width:250px;">${esc(sellerMeta.business_address)}</div>` : ''}
-                        <div style="font-size:10px;color:#475569;">
-                            ${sellerMeta.gst_number ? `<strong>GSTIN:</strong> ${esc(sellerMeta.gst_number)} ` : ''}
-                            ${sellerMeta.business_phone ? `| <strong>Ph:</strong> ${esc(sellerMeta.business_phone)}` : ''}
-                        </div>
-                    </div>
-                </div>
-                <div style="text-align:right;">
-                    <div style="font-size:14px;font-weight:800;color:#4f46e5;text-transform:uppercase;">${esc(billType)}</div>
-                    <div style="font-weight:700;font-size:12px;margin-top:2px;">#${esc(invNo)}</div>
-                    <div style="font-size:10px;color:#64748b;">Date: ${esc(issueDate)}${dueDate ? ` | Due: ${esc(dueDate)}` : ''}</div>
-                    <span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:4px;font-size:9.5px;font-weight:800;border:1px solid;${stampColors[s.status] || stampColors.Unpaid}">${s.status.toUpperCase()}</span>
-                </div>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px;margin-bottom:12px;">
-                <div>
-                    <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;color:#64748b;">Bill To</div>
-                    <div style="font-weight:700;font-size:12px;color:#0f172a;">${esc(buyerName)}${buyerCompany ? ` — ${esc(buyerCompany)}` : ''}</div>
-                    ${buyerAddr ? `<div style="font-size:10px;color:#475569;">${esc(buyerAddr)}</div>` : ''}
-                    <div style="font-size:10px;color:#475569;">
-                        ${buyerPhone ? `Ph: ${esc(buyerPhone)} ` : ''}
-                        ${buyerGstin ? `| <strong>GSTIN:</strong> ${esc(buyerGstin)}` : ''}
-                    </div>
-                </div>
-                <div style="text-align:right;">
-                    <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;color:#64748b;">Supply &amp; Tax Mode</div>
-                    <div style="font-size:10.5px;font-weight:600;color:#0f172a;">${s.taxMode === 'igst' ? 'IGST (Inter-State)' : (s.taxMode === 'cgst_sgst' ? 'CGST + SGST' : 'No Tax')}</div>
-                    ${pos ? `<div style="font-size:10px;color:#475569;">Place of Supply: ${esc(pos)}</div>` : ''}
-                </div>
-            </div>
-
-            <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:10.5px;">
-                <thead>
-                    <tr style="background:#1e1b4b;color:#fff;">
-                        <th style="padding:6px 4px;text-align:center;width:24px;">#</th>
-                        <th style="padding:6px 5px;text-align:left;">Item &amp; SKU</th>
-                        <th style="padding:6px 4px;text-align:center;">HSN</th>
-                        <th style="padding:6px 4px;text-align:right;">Qty</th>
-                        <th style="padding:6px 4px;text-align:right;">Rate</th>
-                        <th style="padding:6px 4px;text-align:center;">GST</th>
-                        <th style="padding:6px 5px;text-align:right;">Amount</th>
-                    </tr>
-                </thead>
-                <tbody>${itemsHtml}</tbody>
-            </table>
-
-            <div style="display:grid;grid-template-columns:1.1fr 0.9fr;gap:12px;align-items:start;border-top:1px solid #cbd5e1;padding-top:10px;">
-                <div>
-                    <div style="font-size:9.5px;color:#64748b;font-weight:700;text-transform:uppercase;">Amount in Words</div>
-                    <div style="font-size:10.5px;font-weight:600;color:#0f172a;margin-bottom:8px;">${esc(s.words)}</div>
-                    ${upiId ? `
-                        <div style="display:flex;gap:8px;align-items:center;border:1px solid #e2e8f0;border-radius:6px;padding:6px 8px;background:#f8fafc;">
-                            <img src="${qrImgUrl}" alt="UPI QR" style="width:64px;height:64px;border-radius:4px;background:#fff;" onerror="this.style.display='none'">
-                            <div>
-                                <div style="font-size:9.5px;font-weight:800;color:#4f46e5;">SCAN &amp; PAY VIA UPI</div>
-                                <div style="font-size:10px;font-weight:700;color:#0f172a;">${esc(upiId)}</div>
-                                <div style="font-size:9.5px;color:#64748b;">GPay / PhonePe / Paytm (${sym}${upiAmount.toLocaleString()})</div>
+            ${outerWrapStart}
+                ${isBoxed ? `<div style="text-align:center;font-size:10px;font-weight:800;letter-spacing:0.08em;border-bottom:1px solid #0f172a;padding-bottom:4px;margin-bottom:8px;">TAX INVOICE — ORIGINAL FOR RECIPIENT</div>` : ''}
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;${headerWrapperStyle}">
+                    <div style="display:flex;gap:10px;align-items:flex-start;">
+                        ${seller.logo ? `<img src="${esc(seller.logo)}" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:#fff;padding:2px;">` : ''}
+                        <div>
+                            <div style="font-size:16px;font-weight:800;font-family:${fontFamilyHead};color:${brandNameColor};letter-spacing:-0.01em;">${esc(seller.name)}</div>
+                            ${seller.addr ? `<div style="font-size:10px;color:${subTextColor};max-width:255px;">${esc(seller.addr)}</div>` : ''}
+                            <div style="font-size:10px;color:${subTextColor};">
+                                ${seller.gstin ? `<strong>GSTIN:</strong> ${esc(seller.gstin)} ` : ''}
+                                ${seller.phone ? `| <strong>Ph:</strong> ${esc(seller.phone)}` : ''}
                             </div>
                         </div>
-                    ` : ''}
-                    ${sellerMeta.bank_details ? `<div style="margin-top:6px;font-size:9.5px;color:#475569;"><strong>Bank:</strong> ${esc(sellerMeta.bank_details)}</div>` : ''}
-                </div>
-
-                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;font-size:10.5px;">
-                    <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>Subtotal:</span><span>${sym}${s.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                    ${s.discountAmount > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;color:#059669;"><span>Discount (${s.discPct}%):</span><span>-${sym}${s.discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
-                    ${s.taxMode === 'cgst_sgst' && s.taxTotal > 0 ? `
-                        <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>CGST:</span><span>${sym}${s.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                        <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>SGST:</span><span>${sym}${s.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                    ` : ''}
-                    ${s.taxMode === 'igst' && s.igst > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>IGST:</span><span>${sym}${s.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
-                    ${s.shipping > 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>Shipping:</span><span>${sym}${s.shipping.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
-                    ${s.roundOff !== 0 ? `<div style="display:flex;justify-content:space-between;margin-bottom:3px;color:#64748b;"><span>Round Off:</span><span>${s.roundOff > 0 ? '+' : ''}${s.roundOff.toFixed(2)}</span></div>` : ''}
-                    <div style="display:flex;justify-content:space-between;border-top:1.5px solid #0f172a;padding-top:5px;margin-top:4px;font-weight:800;font-size:13px;color:#1e1b4b;">
-                        <span>Grand Total:</span><span>${sym}${s.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                     </div>
-                    ${s.paid > 0 ? `
-                        <div style="display:flex;justify-content:space-between;margin-top:4px;color:#059669;"><span>Amount Paid:</span><span>${sym}${s.paid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                        <div style="display:flex;justify-content:space-between;font-weight:700;color:#dc2626;"><span>Balance Due:</span><span>${sym}${s.balanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
-                    ` : ''}
+                    <div style="text-align:right;">
+                        <div style="font-size:14px;font-weight:800;color:${titleColor};text-transform:uppercase;">${esc(ctx.billType)}</div>
+                        <div style="font-weight:700;font-size:12px;margin-top:2px;color:${isDarkHeader ? '#f8fafc' : '#0f172a'};">#${esc(ctx.invNo)}</div>
+                        <div style="font-size:10px;color:${subTextColor};">Date: ${esc(ctx.issueDate)}${ctx.dueDate ? ` | Due: ${esc(ctx.dueDate)}` : ''}</div>
+                        <span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:4px;font-size:9px;font-weight:800;border:1px solid;${isDarkHeader ? 'background:#ffffff;color:' + (s.status === 'Paid' ? '#059669' : '#dc2626') + ';border-color:#ffffff;' : (stampColors[s.status] || stampColors.Unpaid)}">${s.status.toUpperCase()}</span>
+                    </div>
                 </div>
-            </div>
 
-            <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:14px;border-top:1px dashed #cbd5e1;padding-top:8px;font-size:9.5px;color:#64748b;">
-                <div style="max-width:65%;">
-                    ${payTerms ? `<div><strong>Payment Terms:</strong> ${esc(payTerms)}</div>` : ''}
-                    ${notes ? `<div><strong>Notes:</strong> ${esc(notes)}</div>` : ''}
-                    ${terms ? `<div><strong>Terms:</strong> ${esc(terms)}</div>` : ''}
+                <div style="display:grid;grid-template-columns:1.25fr 0.75fr;gap:10px;background:${isSwiss ? '#ffffff' : tpl.tint};border:${isBoxed ? '1px solid #0f172a' : '1px solid #e2e8f0'};border-radius:${isBoxed ? '0' : '6px'};padding:10px;margin-bottom:12px;">
+                    <div>
+                        <div style="font-size:9px;font-weight:700;text-transform:uppercase;color:#64748b;">Bill To / Consignee</div>
+                        <div style="font-weight:700;font-size:12px;color:#0f172a;">${esc(buyer.name)}${buyer.company ? ` — ${esc(buyer.company)}` : ''}</div>
+                        ${buyer.addr ? `<div style="font-size:10px;color:#475569;">${esc(buyer.addr)}</div>` : ''}
+                        <div style="font-size:10px;color:#475569;">
+                            ${buyer.phone ? `Ph: ${esc(buyer.phone)} ` : ''}
+                            ${buyer.gstin ? `| <strong>GSTIN:</strong> ${esc(buyer.gstin)}` : ''}
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-size:9px;font-weight:700;text-transform:uppercase;color:#64748b;">Supply &amp; Tax</div>
+                        <div style="font-size:10.5px;font-weight:700;color:#0f172a;">${s.taxMode === 'igst' ? 'IGST (Inter-State)' : (s.taxMode === 'cgst_sgst' ? 'CGST + SGST' : 'No Tax')}</div>
+                        ${buyer.pos ? `<div style="font-size:10px;color:#475569;">Place of Supply: ${esc(buyer.pos)}</div>` : ''}
+                    </div>
                 </div>
-                <div style="text-align:right;">
-                    <div style="font-weight:700;color:#0f172a;">For ${esc(sellerMeta.business_name)}</div>
-                    <div style="margin-top:18px;border-top:1px solid #94a3b8;padding-top:2px;">Authorized Signatory</div>
+
+                <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:10.5px;">
+                    <thead>
+                        <tr style="${thBg}">
+                            <th style="padding:6px 4px;text-align:center;width:24px;${isBoxed ? 'border:1px solid #0f172a;' : ''}">#</th>
+                            <th style="padding:6px 5px;text-align:left;${isBoxed ? 'border:1px solid #0f172a;' : ''}">Item &amp; SKU</th>
+                            <th style="padding:6px 4px;text-align:center;${isBoxed ? 'border:1px solid #0f172a;' : ''}">HSN</th>
+                            <th style="padding:6px 4px;text-align:right;${isBoxed ? 'border:1px solid #0f172a;' : ''}">Qty</th>
+                            <th style="padding:6px 4px;text-align:right;${isBoxed ? 'border:1px solid #0f172a;' : ''}">Rate</th>
+                            <th style="padding:6px 4px;text-align:center;${isBoxed ? 'border:1px solid #0f172a;' : ''}">GST</th>
+                            <th style="padding:6px 5px;text-align:right;${isBoxed ? 'border:1px solid #0f172a;' : ''}">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>${itemsHtml}</tbody>
+                </table>
+
+                <div style="display:grid;grid-template-columns:1.1fr 0.9fr;gap:12px;align-items:start;border-top:1px solid #cbd5e1;padding-top:10px;">
+                    <div>
+                        <div style="font-size:9px;color:#64748b;font-weight:700;text-transform:uppercase;">Amount in Words</div>
+                        <div style="font-size:10.5px;font-weight:600;color:#0f172a;margin-bottom:6px;">${esc(s.words)}</div>
+                        ${renderUpiCard(ctx)}
+                        ${seller.bank ? `<div style="margin-top:6px;font-size:9.5px;color:#475569;"><strong>Bank:</strong> ${esc(seller.bank)}</div>` : ''}
+                    </div>
+                    ${renderSummaryBlock(ctx, `background:${isSwiss ? '#fff' : '#f8fafc'};border:${isBoxed ? '1.5px solid #0f172a' : '1px solid #e2e8f0'};border-radius:${isBoxed ? '0' : '6px'};padding:8px 10px;font-size:10.5px;`)}
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:12px;border-top:${isBoxed ? '1px solid #0f172a' : '1px dashed #cbd5e1'};padding-top:8px;font-size:9.5px;color:#64748b;">
+                    <div style="max-width:65%;">
+                        ${ctx.payTerms ? `<div><strong>Payment:</strong> ${esc(ctx.payTerms)}</div>` : ''}
+                        ${ctx.notes ? `<div><strong>Notes:</strong> ${esc(ctx.notes)}</div>` : ''}
+                        ${ctx.terms ? `<div><strong>Terms:</strong> ${esc(ctx.terms)}</div>` : ''}
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-weight:700;color:#0f172a;">For ${esc(seller.name)}</div>
+                        <div style="margin-top:18px;border-top:1px solid #94a3b8;padding-top:2px;">Authorized Signatory</div>
+                    </div>
                 </div>
             </div>
         `;
     }
 
-    // ── Open Studio (Blank / AI / Customer / Existing Invoice) ─
+    // ── Open Studio (Blank / AI / Customer / Buyer Profile / Existing Invoice) ─
     async function openStudio(opts = {}) {
         const modal = $('invoice-studio-modal');
         if (!modal) return;
         await loadStudioCatalogs();
 
         currentEditingId = opts.invoiceId || null;
+        lastMatchedBuyerProfile = null;
+        $('bill-clone-last-items-btn').style.display = 'none';
         $('bill-ai-prompt').value = '';
         $('bill-studio-status').textContent = currentEditingId ? 'Editing saved bill' : 'New draft';
 
         if (opts.invoice) {
             populateStudioFromData(opts.invoice);
+        } else if (opts.buyerProfile) {
+            populateBlankStudio();
+            applyBuyerProfileToForm(opts.buyerProfile, Boolean(opts.cloneItems));
+            if (opts.buyerProfile.customer_id) {
+                $('bill-customer-select').value = String(opts.buyerProfile.customer_id);
+                $('bill-ai-chat-btn').style.display = 'inline-flex';
+            }
+            $('bill-studio-status').textContent = `Pre-filled details for ${opts.buyerProfile.buyer_name}`;
         } else if (opts.customerId) {
             try {
                 const res = await fetch(`/api/customers/${opts.customerId}/bill-prefill`);
@@ -433,7 +644,6 @@
                         bill_type: 'Tax Invoice',
                         issue_date: todayISO(0),
                         due_date: todayISO(7),
-                        tax_mode: 'cgst_sgst',
                         round_off_enabled: true,
                         discount_percent: 0,
                         shipping_charge: 0,
@@ -448,6 +658,7 @@
             }
         } else {
             populateBlankStudio();
+            if (opts.loadSample) loadSampleBillData();
         }
 
         if (opts.focusAI && $('bill-ai-prompt')) {
@@ -458,6 +669,11 @@
 
     function populateBlankStudio(customerId = '') {
         $('bill-studio-title').textContent = 'Create New GST Bill';
+        $('bill-seller-name').value = sellerMeta.business_name || '';
+        $('bill-seller-gstin').value = sellerMeta.gst_number || '';
+        $('bill-seller-phone').value = sellerMeta.business_phone || '';
+        $('bill-seller-address').value = sellerMeta.business_address || '';
+
         $('bill-type').value = 'Tax Invoice';
         $('bill-number').value = `${sellerMeta.invoice_prefix || 'INV'}-${new Date().getFullYear()}-AUTO`;
         $('bill-issue-date').value = todayISO(0);
@@ -482,6 +698,7 @@
         $('bill-terms').value = sellerMeta.invoice_terms || '';
         $('bill-ai-chat-btn').style.display = customerId ? 'inline-flex' : 'none';
         currentItems = [{ product_id: null, sku: '', name: '', hsn_sac: '', unit: 'pcs', qty: 1, unit_price: 0, discount_pct: 0, tax_rate: 5 }];
+        setActiveTemplate('classic_indigo', false);
         calculateLiveSummary();
         renderItemsRows();
         renderA4Preview();
@@ -489,6 +706,11 @@
 
     function populateStudioFromData(d) {
         $('bill-studio-title').textContent = currentEditingId ? `Edit Bill ${d.invoice_number || ''}` : 'Create New GST Bill';
+        $('bill-seller-name').value = d.seller_name || (d.seller && d.seller.business_name) || sellerMeta.business_name || '';
+        $('bill-seller-gstin').value = d.seller_gstin || (d.seller && d.seller.gst_number) || sellerMeta.gst_number || '';
+        $('bill-seller-phone').value = d.seller_phone || (d.seller && d.seller.business_phone) || sellerMeta.business_phone || '';
+        $('bill-seller-address').value = d.seller_address || (d.seller && d.seller.business_address) || sellerMeta.business_address || '';
+
         $('bill-type').value = d.bill_type || 'Tax Invoice';
         $('bill-number').value = d.invoice_number || `${sellerMeta.invoice_prefix || 'INV'}-${new Date().getFullYear()}-AUTO`;
         $('bill-issue-date').value = d.issue_date || todayISO(0);
@@ -516,9 +738,82 @@
         currentItems = (d.items && d.items.length)
             ? d.items.map(it => ({ ...it }))
             : [{ product_id: null, sku: '', name: '', hsn_sac: '', unit: 'pcs', qty: 1, unit_price: 0, discount_pct: 0, tax_rate: 5 }];
+        setActiveTemplate(d.template_style || 'classic_indigo', false);
         calculateLiveSummary();
         renderItemsRows();
         renderA4Preview();
+    }
+
+    function loadSampleBillData() {
+        if (!$('bill-seller-name').value.trim() || $('bill-seller-name').value.trim() === 'AI Sale OS') {
+            $('bill-seller-name').value = sellerMeta.business_name !== 'AI Sale OS' ? sellerMeta.business_name : 'Kesar Fashion House';
+        }
+        if (!$('bill-seller-gstin').value.trim()) $('bill-seller-gstin').value = '24AABCK9123H1Z5';
+        if (!$('bill-seller-phone').value.trim()) $('bill-seller-phone').value = '+91 98250 11223';
+        if (!$('bill-seller-address').value.trim()) $('bill-seller-address').value = 'Ring Road Textile Market, Surat, Gujarat';
+
+        $('bill-buyer-name').value = 'Ramesh Agarwal';
+        $('bill-buyer-company').value = 'Ramesh Vastra Bhandar';
+        $('bill-buyer-gstin').value = '08AABCU9603R1ZM';
+        $('bill-buyer-phone').value = '+91 98290 44556';
+        $('bill-place-supply').value = 'Jaipur, Rajasthan';
+        $('bill-buyer-address').value = 'Shop 42, Johari Bazar, Jaipur 302003';
+        $('bill-disc-pct').value = 5;
+        $('bill-shipping').value = 350;
+        $('bill-paid').value = 25000;
+        if (!$('bill-upi-id').value.trim()) $('bill-upi-id').value = 'kesarfashion@okaxis';
+        $('bill-notes').value = 'Dispatched via VRL Logistics — 3 Bales';
+        $('bill-terms').value = 'Goods once sold will be replaced only for manufacturing defects within 7 days.';
+
+        currentItems = [
+            { product_id: null, sku: 'KRT-101', name: 'Jaipuri Cotton Kurti Set (M-XXL)', hsn_sac: '6204', unit: 'pcs', qty: 120, unit_price: 265, discount_pct: 0, tax_rate: 5 },
+            { product_id: null, sku: 'LIN-204', name: 'Pure Linen Formal Shirt', hsn_sac: '6205', unit: 'pcs', qty: 60, unit_price: 450, discount_pct: 0, tax_rate: 5 },
+            { product_id: null, sku: 'DNM-309', name: 'Stretch Denim Jacket', hsn_sac: '6201', unit: 'pcs', qty: 25, unit_price: 780, discount_pct: 0, tax_rate: 12 }
+        ];
+        calculateLiveSummary();
+        renderItemsRows();
+        renderA4Preview();
+        $('bill-studio-status').textContent = 'Sample wholesale GST data loaded — switch 8 designs on the right!';
+        toast('Sample GST bill data loaded!');
+    }
+
+    // ── Save Seller Defaults into DB Settings ──────────────────
+    async function saveSellerAsDefault() {
+        const sName = ($('bill-seller-name')?.value || '').trim();
+        const sGstin = ($('bill-seller-gstin')?.value || '').trim().toUpperCase();
+        const sPhone = ($('bill-seller-phone')?.value || '').trim();
+        const sAddr = ($('bill-seller-address')?.value || '').trim();
+        if (!sName) return toast('Enter Company Name first', 'error');
+        try {
+            await Promise.all([
+                fetch('/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        business_name: sName,
+                        gst_number: sGstin,
+                        business_phone: sPhone,
+                        business_address: sAddr
+                    })
+                }),
+                fetch('/api/company-brain', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        gst_number: sGstin,
+                        location: sAddr,
+                        upi_id: ($('bill-upi-id')?.value || '').trim()
+                    })
+                })
+            ]);
+            sellerMeta.business_name = sName;
+            sellerMeta.gst_number = sGstin;
+            sellerMeta.business_phone = sPhone;
+            sellerMeta.business_address = sAddr;
+            toast(`Saved "${sName}" as default company header!`);
+        } catch {
+            toast('Could not save default company profile', 'error');
+        }
     }
 
     // ── Save / Update Invoice API ──────────────────────────────
@@ -535,14 +830,20 @@
             return null;
         }
 
-        const custVal = $('bill-customer-select')?.value;
+        const custSelVal = $('bill-customer-select')?.value || '';
+        const linkedCustomerId = (custSelVal && !custSelVal.startsWith('bp:')) ? parseInt(custSelVal, 10) : null;
         const invNoRaw = ($('bill-number')?.value || '').trim();
         const payload = {
-            customer_id: custVal ? parseInt(custVal, 10) : null,
+            customer_id: linkedCustomerId,
             invoice_number: invNoRaw.endsWith('-AUTO') ? '' : invNoRaw,
             bill_type: $('bill-type').value,
             issue_date: $('bill-issue-date').value,
             due_date: $('bill-due-date').value,
+            template_style: selectedTemplate,
+            seller_name: ($('bill-seller-name')?.value || '').trim(),
+            seller_gstin: ($('bill-seller-gstin')?.value || '').trim().toUpperCase(),
+            seller_phone: ($('bill-seller-phone')?.value || '').trim(),
+            seller_address: ($('bill-seller-address')?.value || '').trim(),
             buyer_name: buyerName,
             buyer_company: $('bill-buyer-company').value,
             buyer_gstin: $('bill-buyer-gstin').value,
@@ -602,9 +903,10 @@
 
     // ── AI Draft Auto-Fill ─────────────────────────────────────
     async function runAIDraft(useChatOnly = false) {
-        const custVal = $('bill-customer-select')?.value;
+        const custSelVal = $('bill-customer-select')?.value || '';
+        const custId = (custSelVal && !custSelVal.startsWith('bp:')) ? parseInt(custSelVal, 10) : null;
         const promptText = useChatOnly ? '' : ($('bill-ai-prompt')?.value || '').trim();
-        if (!useChatOnly && !promptText && !custVal) {
+        if (!useChatOnly && !promptText && !custId) {
             return toast('Enter WhatsApp order text or select a CRM customer', 'error');
         }
         const statusEl = $('bill-studio-status');
@@ -613,10 +915,7 @@
             const res = await fetch('/api/invoices/ai-draft', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    raw_text: promptText,
-                    customer_id: custVal ? parseInt(custVal, 10) : null
-                })
+                body: JSON.stringify({ raw_text: promptText, customer_id: custId })
             });
             if (!res.ok) return toast('AI extraction failed', 'error');
             const data = await res.json();
@@ -650,14 +949,14 @@
     async function loadInvoicesPage() {
         const tbody = $('invoices-tbody');
         if (!tbody) return;
-        const q = encodeURIComponent(($('inv-search-input')?.value || '').trim());
+        const q = ($('inv-search-input')?.value || '').trim();
         const params = new URLSearchParams();
         if (currentFilter === 'Tax Invoice' || currentFilter === 'Proforma Invoice') {
             params.set('bill_type', currentFilter);
         } else if (currentFilter !== 'all') {
             params.set('status', currentFilter);
         }
-        if (q) params.set('q', decodeURIComponent(q));
+        if (q) params.set('q', q);
 
         try {
             const res = await fetch(`/api/invoices?${params.toString()}`);
@@ -680,15 +979,19 @@
             tbody.innerHTML = allInvoicesCache.map(inv => {
                 const pillClass = `bill-status-${(inv.status || 'unpaid').toLowerCase()}`;
                 const sSym = curSymbol(inv.currency);
+                const tplBadge = (TEMPLATE_CATALOG[inv.template_style] || {}).label || 'Classic';
                 return `
                     <tr>
-                        <td><strong>${esc(inv.invoice_number)}</strong></td>
+                        <td>
+                            <strong>${esc(inv.invoice_number)}</strong>
+                            <div style="font-size:0.68rem;color:var(--text-muted);">${esc(tplBadge)}</div>
+                        </td>
                         <td>
                             <div style="font-size:0.82rem;font-weight:600;">${esc(inv.bill_type)}</div>
                             <div style="font-size:0.72rem;color:var(--text-muted);">${esc(inv.issue_date)}</div>
                         </td>
                         <td>
-                            <div style="font-weight:600;">${esc(inv.buyer_name)}</div>
+                            <button type="button" class="bill-buyer-quick-link inv-act-new-for-buyer" data-id="${inv.id}" title="Click to create a NEW bill pre-filled with ${esc(inv.buyer_name)}'s saved details">${esc(inv.buyer_name)}</button>
                             <div style="font-size:0.72rem;color:var(--text-muted);">
                                 ${inv.buyer_company ? esc(inv.buyer_company) + ' ' : ''}
                                 ${inv.buyer_gstin ? `• GST: ${esc(inv.buyer_gstin)}` : ''}
@@ -701,7 +1004,7 @@
                         <td><span class="bill-status-pill ${pillClass}">${esc(inv.status)}</span></td>
                         <td>
                             <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                                <button type="button" class="btn-secondary btn-sm inv-act-edit" data-id="${inv.id}" title="Open & Print PDF"><i class="fa-solid fa-pen-to-square"></i> Edit / PDF</button>
+                                <button type="button" class="btn-secondary btn-sm inv-act-edit" data-id="${inv.id}" title="Edit / Change Design / Print PDF"><i class="fa-solid fa-pen-to-square"></i> Edit / PDF</button>
                                 ${inv.status !== 'Paid' ? `<button type="button" class="btn-secondary btn-sm inv-act-paid" data-id="${inv.id}" title="Mark Fully Paid" style="color:#059669;"><i class="fa-solid fa-check"></i> Paid</button>` : ''}
                                 ${inv.customer_id ? `<button type="button" class="btn-secondary btn-sm inv-act-send" data-id="${inv.id}" title="Send to Buyer Chat"><i class="fa-solid fa-paper-plane"></i></button>` : ''}
                                 <button type="button" class="btn-secondary btn-sm inv-act-del" data-id="${inv.id}" style="color:#ef4444;" title="Delete"><i class="fa-solid fa-trash"></i></button>
@@ -710,6 +1013,32 @@
                     </tr>
                 `;
             }).join('');
+
+            // Click Buyer Name -> Opens NEW bill pre-filled with that person's details!
+            tbody.querySelectorAll('.inv-act-new-for-buyer').forEach(b => b.addEventListener('click', async () => {
+                const inv = allInvoicesCache.find(x => x.id === Number(b.dataset.id));
+                if (!inv) return;
+                await openStudio({
+                    buyerProfile: {
+                        customer_id: inv.customer_id,
+                        buyer_name: inv.buyer_name,
+                        buyer_company: inv.buyer_company,
+                        buyer_phone: inv.buyer_phone,
+                        buyer_email: inv.buyer_email,
+                        buyer_gstin: inv.buyer_gstin,
+                        buyer_address: inv.buyer_address,
+                        place_of_supply: inv.place_of_supply,
+                        tax_mode: inv.tax_mode,
+                        template_style: inv.template_style,
+                        upi_id: inv.upi_id,
+                        payment_terms: inv.payment_terms,
+                        terms_and_conditions: inv.terms_and_conditions,
+                        last_invoice_number: inv.invoice_number,
+                        last_items: inv.items || []
+                    }
+                });
+                toast(`Pre-filled ${inv.buyer_name}'s details — add items for the new bill!`);
+            }));
 
             tbody.querySelectorAll('.inv-act-edit').forEach(b => b.addEventListener('click', async () => {
                 const inv = allInvoicesCache.find(x => x.id === Number(b.dataset.id));
@@ -741,33 +1070,34 @@
     function printA4Invoice() {
         const html = $('bill-a4-preview')?.innerHTML || '';
         const invNo = $('bill-number')?.value || 'Invoice';
-        const win = window.open('', '_blank', 'width=860,height=920');
+        const isThermal = selectedTemplate === 'thermal_pos';
+        const win = window.open('', '_blank', isThermal ? 'width=440,height=800' : 'width=900,height=960');
         if (!win) return window.print();
+        const pageRule = isThermal ? '@page{size:80mm auto;margin:4mm;}' : '@page{size:A4;margin:10mm;}';
         win.document.write(`<!doctype html><html><head><title>${esc(invNo)}</title>
-            <style>@page{size:A4;margin:12mm;}body{font-family:Inter,Arial,sans-serif;color:#0f172a;margin:0;padding:12px;font-size:12px;line-height:1.45;}img{max-width:100%;}</style>
+            <style>${pageRule}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}body{font-family:Inter,Arial,sans-serif;color:#0f172a;margin:0;padding:${isThermal ? '6px' : '16px'};font-size:12px;line-height:1.45;}img{max-width:100%;}</style>
             </head><body>${html}</body></html>`);
         win.document.close();
-        setTimeout(() => win.print(), 250);
+        setTimeout(() => win.print(), 280);
     }
 
     function buildWhatsAppTextFallback() {
-        const s = calculateLiveSummary();
-        const sym = curSymbol(s.currency);
+        const ctx = getPreviewContext();
+        const { s, sym, seller, buyer } = ctx;
         const lines = [
-            `*${($('bill-type')?.value || 'TAX INVOICE').toUpperCase()} — ${$('bill-number')?.value || ''}*`,
-            `From: ${sellerMeta.business_name}${sellerMeta.gst_number ? ` (GST: ${sellerMeta.gst_number})` : ''}`,
-            `Bill To: ${$('bill-buyer-name')?.value || ''}${$('bill-buyer-company')?.value ? ` (${$('bill-buyer-company').value})` : ''}`,
+            `*${ctx.billType.toUpperCase()} — ${ctx.invNo}*`,
+            `From: ${seller.name}${seller.gstin ? ` (GST: ${seller.gstin})` : ''}`,
+            `Bill To: ${buyer.name}${buyer.company ? ` (${buyer.company})` : ''}`,
             '',
             '*Items:*',
-            ...currentItems.filter(i => (i.name || '').trim()).map((i, idx) =>
+            ...ctx.validRows.map((i, idx) =>
                 `${idx + 1}. ${i.name} (${i.qty} ${i.unit || 'pcs'} x ${sym}${i.unit_price}) = ${sym}${i.line_total}`
             ),
             '',
             `*Grand Total: ${sym}${s.grandTotal.toLocaleString('en-IN')}*`
         ];
         if (s.paid > 0) lines.push(`Paid: ${sym}${s.paid} | *Balance Due: ${sym}${s.balanceDue}*`);
-        const upi = ($('bill-upi-id')?.value || '').trim();
-        if (upi && s.balanceDue > 0) lines.push(`Pay via UPI: ${upi}`);
+        if (ctx.upiId && s.balanceDue > 0) lines.push(`Pay via UPI: ${ctx.upiId}`);
         return lines.join('\n');
     }
 
@@ -791,6 +1121,19 @@
         $('bill-studio-close')?.addEventListener('click', () => { if (modal) modal.style.display = 'none'; });
         modal?.addEventListener('click', (e) => { if (e.target === modal) modal.style.display = 'none'; });
 
+        $('bill-template-picker')?.querySelectorAll('.bill-tpl-pill').forEach(btn => {
+            btn.addEventListener('click', () => setActiveTemplate(btn.dataset.tpl, true));
+        });
+
+        $('bill-sample-btn')?.addEventListener('click', loadSampleBillData);
+        $('bill-save-seller-default-btn')?.addEventListener('click', saveSellerAsDefault);
+        $('bill-clone-last-items-btn')?.addEventListener('click', () => {
+            if (lastMatchedBuyerProfile) {
+                applyBuyerProfileToForm(lastMatchedBuyerProfile, true);
+                toast('Cloned items from previous bill!');
+            }
+        });
+
         $('bill-add-item-btn')?.addEventListener('click', () => {
             currentItems.push({ product_id: null, sku: '', name: '', hsn_sac: '', unit: 'pcs', qty: 1, unit_price: 0, discount_pct: 0, tax_rate: 5 });
             calculateLiveSummary();
@@ -799,21 +1142,49 @@
         });
 
         $('bill-customer-select')?.addEventListener('change', async (e) => {
-            const cid = e.target.value;
-            $('bill-ai-chat-btn').style.display = cid ? 'inline-flex' : 'none';
-            if (!cid) return;
-            const c = billingCustomers.find(x => String(x.id) === String(cid));
-            if (c) {
-                $('bill-buyer-name').value = c.name || '';
-                $('bill-buyer-company').value = c.buyer_company_name || '';
-                $('bill-buyer-phone').value = c.phone || '';
-                $('bill-buyer-address').value = c.city || '';
-                $('bill-place-supply').value = c.city || '';
+            const val = e.target.value;
+            if (!val) {
+                $('bill-ai-chat-btn').style.display = 'none';
+                $('bill-clone-last-items-btn').style.display = 'none';
+                return;
             }
-            renderA4Preview();
+            if (val.startsWith('bp:')) {
+                const idx = parseInt(val.slice(3), 10);
+                const prof = savedBuyerProfiles[idx];
+                if (prof) {
+                    applyBuyerProfileToForm(prof, false);
+                    $('bill-ai-chat-btn').style.display = prof.customer_id ? 'inline-flex' : 'none';
+                    toast(`Auto-filled saved details for ${prof.buyer_name}!`);
+                }
+                return;
+            }
+            $('bill-ai-chat-btn').style.display = 'inline-flex';
+            try {
+                const res = await fetch(`/api/customers/${val}/bill-prefill`);
+                if (res.ok) {
+                    const pre = await res.json();
+                    applyBuyerProfileToForm(pre, false);
+                    toast(`Auto-filled details for ${pre.buyer_name}!`);
+                    return;
+                }
+            } catch {}
+            const c = billingCustomers.find(x => String(x.id) === String(val));
+            if (c) applyBuyerProfileToForm({ buyer_name: c.name, buyer_company: c.buyer_company_name, buyer_phone: c.phone, buyer_address: c.city, place_of_supply: c.city }, false);
+        });
+
+        // Typing/selecting an existing buyer's name auto-fills their GSTIN/address/phone/company!
+        $('bill-buyer-name')?.addEventListener('change', (e) => {
+            const typed = (e.target.value || '').trim().toLowerCase();
+            if (!typed) return;
+            const match = savedBuyerProfiles.find(b => (b.buyer_name || '').trim().toLowerCase() === typed);
+            if (match) {
+                applyBuyerProfileToForm(match, false);
+                toast(`Auto-filled saved details for ${match.buyer_name}!`);
+            }
         });
 
         [
+            'bill-seller-name', 'bill-seller-gstin', 'bill-seller-phone', 'bill-seller-address',
             'bill-type', 'bill-number', 'bill-issue-date', 'bill-due-date', 'bill-tax-mode',
             'bill-currency', 'bill-round-off', 'bill-buyer-name', 'bill-buyer-company',
             'bill-buyer-gstin', 'bill-buyer-phone', 'bill-place-supply', 'bill-buyer-address',
@@ -861,7 +1232,7 @@
     });
 
     window.BillingStudio = {
-        openNew: () => openStudio({}),
+        openNew: (opts = {}) => openStudio(opts),
         openForCustomer: (customerId) => openStudio({ customerId }),
         loadInvoicesPage
     };

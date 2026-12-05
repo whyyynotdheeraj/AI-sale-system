@@ -253,19 +253,42 @@ def deduct_stock_for_invoice(db: Session, invoice: models.Invoice) -> int:
     return deducted_count
 
 
+def _resolve_seller_info(
+    inv: Optional[models.Invoice],
+    settings: Optional[models.Settings],
+    company: Optional[models.Company],
+) -> Dict[str, str]:
+    """Resolve seller details preferring invoice overrides, then user settings, then company name."""
+    s_biz = settings.business_name if (settings and settings.business_name and settings.business_name != "Garment Manufacturer") else None
+    c_name = company.name if (company and company.name) else None
+    default_name = s_biz or c_name or (settings.business_name if settings else None) or "My Business"
+
+    return {
+        "business_name": (inv.seller_name if inv and inv.seller_name else None) or default_name,
+        "business_logo": (settings.business_logo if settings else None) or "",
+        "business_address": (inv.seller_address if inv and inv.seller_address else None) or (settings.business_address if settings else None) or (settings.location if settings else "") or "",
+        "business_phone": (inv.seller_phone if inv and inv.seller_phone else None) or (settings.business_phone if settings else None) or "",
+        "business_email": (settings.business_email if settings else None) or "",
+        "gst_number": (inv.seller_gstin if inv and inv.seller_gstin else None) or (settings.gst_number if settings else None) or "",
+        "upi_id": (settings.upi_id if settings else None) or "",
+        "bank_details": (settings.bank_details if settings else None) or "",
+        "invoice_terms": (settings.invoice_terms if settings else None) or "",
+    }
+
+
 def format_invoice_chat_summary(
     inv: models.Invoice,
     settings: Optional[models.Settings],
     company: Optional[models.Company],
 ) -> str:
     """Render clean WhatsApp / Email itemized bill summary with UPI payment prompt."""
-    seller_name = (settings.business_name if settings and settings.business_name else None) or (
-        company.name if company else "AI Sale OS"
-    )
+    seller = _resolve_seller_info(inv, settings, company)
+    seller_name = seller["business_name"]
+    seller_gst = seller["gst_number"]
     cur = inv.currency or "INR"
     lines = [
         f"*{inv.bill_type.upper()} — {inv.invoice_number}*",
-        f"From: {seller_name}" + (f" (GST: {settings.gst_number})" if settings and settings.gst_number else ""),
+        f"From: {seller_name}" + (f" (GST: {seller_gst})" if seller_gst else ""),
         f"Bill To: {inv.buyer_name}" + (f" ({inv.buyer_company})" if inv.buyer_company else ""),
         f"Date: {inv.issue_date}" + (f" | Due: {inv.due_date}" if inv.due_date else ""),
         "",
@@ -288,7 +311,7 @@ def format_invoice_chat_summary(
     if inv.amount_paid:
         lines.append(f"Paid: {cur} {inv.amount_paid:,.2f} | *Balance Due: {cur} {inv.balance_due:,.2f}*")
 
-    upi = inv.upi_id or (settings.upi_id if settings else None)
+    upi = inv.upi_id or seller["upi_id"]
     if upi and inv.balance_due > 0:
         lines.append(f"Pay via UPI: {upi}")
     if inv.payment_terms:
@@ -301,9 +324,7 @@ def serialize_invoice(
     settings: Optional[models.Settings],
     company: Optional[models.Company],
 ) -> Dict[str, Any]:
-    seller_name = (settings.business_name if settings and settings.business_name else None) or (
-        company.name if company else "AI Sale OS"
-    )
+    seller = _resolve_seller_info(inv, settings, company)
     return {
         "id": inv.id,
         "company_id": inv.company_id,
@@ -312,6 +333,11 @@ def serialize_invoice(
         "invoice_number": inv.invoice_number,
         "bill_type": inv.bill_type,
         "status": inv.status,
+        "template_style": inv.template_style or "classic_indigo",
+        "seller_name": seller["business_name"],
+        "seller_gstin": seller["gst_number"],
+        "seller_address": seller["business_address"],
+        "seller_phone": seller["business_phone"],
         "issue_date": inv.issue_date,
         "due_date": inv.due_date,
         "buyer_name": inv.buyer_name,
@@ -361,19 +387,61 @@ def serialize_invoice(
             }
             for it in inv.items
         ],
-        "seller": {
-            "business_name": seller_name,
-            "business_logo": (settings.business_logo if settings else None) or "",
-            "business_address": (settings.business_address if settings else None) or (settings.location if settings else "") or "",
-            "business_phone": (settings.business_phone if settings else None) or "",
-            "business_email": (settings.business_email if settings else None) or "",
-            "gst_number": (settings.gst_number if settings else None) or "",
-            "upi_id": (settings.upi_id if settings else None) or "",
-            "bank_details": (settings.bank_details if settings else None) or "",
-            "invoice_terms": (settings.invoice_terms if settings else None) or "",
-        },
+        "seller": seller,
         "chat_summary": format_invoice_chat_summary(inv, settings, company),
     }
+
+
+def get_buyer_profiles(db: Session, company_id: int) -> List[Dict[str, Any]]:
+    """Return deduplicated saved buyer profiles from past invoices + CRM customers for instant repeat billing."""
+    invoices = db.query(models.Invoice).filter(
+        models.Invoice.company_id == company_id
+    ).order_by(models.Invoice.id.desc()).all()
+
+    profiles: Dict[str, Dict[str, Any]] = {}
+    for inv in invoices:
+        key = f"cid:{inv.customer_id}" if inv.customer_id else f"name:{(inv.buyer_name or '').strip().lower()}|{(inv.buyer_phone or '').strip()}"
+        if key not in profiles:
+            profiles[key] = {
+                "profile_key": key,
+                "customer_id": inv.customer_id,
+                "buyer_name": inv.buyer_name or "",
+                "buyer_company": inv.buyer_company or "",
+                "buyer_phone": inv.buyer_phone or "",
+                "buyer_email": inv.buyer_email or "",
+                "buyer_gstin": inv.buyer_gstin or "",
+                "buyer_address": inv.buyer_address or "",
+                "place_of_supply": inv.place_of_supply or "",
+                "tax_mode": inv.tax_mode or "cgst_sgst",
+                "template_style": inv.template_style or "classic_indigo",
+                "upi_id": inv.upi_id or "",
+                "payment_terms": inv.payment_terms or "",
+                "terms_and_conditions": inv.terms_and_conditions or "",
+                "seller_name": inv.seller_name or "",
+                "seller_gstin": inv.seller_gstin or "",
+                "seller_address": inv.seller_address or "",
+                "seller_phone": inv.seller_phone or "",
+                "last_invoice_number": inv.invoice_number,
+                "bill_count": 1,
+                "last_items": [
+                    {
+                        "product_id": it.product_id,
+                        "sku": it.sku or "",
+                        "name": it.name,
+                        "hsn_sac": it.hsn_sac or "",
+                        "unit": it.unit or "pcs",
+                        "qty": it.qty,
+                        "unit_price": it.unit_price,
+                        "discount_pct": it.discount_pct,
+                        "tax_rate": it.tax_rate,
+                    }
+                    for it in inv.items
+                ],
+            }
+        else:
+            profiles[key]["bill_count"] += 1
+
+    return list(profiles.values())
 
 
 def ai_extract_bill_draft(

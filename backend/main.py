@@ -1655,6 +1655,11 @@ def create_invoice(payload: schemas.InvoiceCreate, admin=Depends(get_current_adm
         payment_terms=(payload.payment_terms if payload.payment_terms is not None else (settings.payment_terms if settings else None)),
         notes=(payload.notes or "").strip() or None,
         terms_and_conditions=(payload.terms_and_conditions if payload.terms_and_conditions is not None else (settings.invoice_terms if settings else None)),
+        template_style=(payload.template_style or "classic_indigo").strip(),
+        seller_name=(payload.seller_name or "").strip() or None,
+        seller_gstin=(payload.seller_gstin or "").strip().upper() or None,
+        seller_address=(payload.seller_address or "").strip() or None,
+        seller_phone=(payload.seller_phone or "").strip() or None,
         stock_deducted=False,
         created_at=now_iso,
         updated_at=now_iso,
@@ -1673,6 +1678,12 @@ def create_invoice(payload: schemas.InvoiceCreate, admin=Depends(get_current_adm
     db.commit()
     db.refresh(inv)
     return serialize_invoice(inv, settings, company)
+
+
+@app.get("/api/invoices/buyer-profiles")
+def list_buyer_profiles(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .billing_service import get_buyer_profiles
+    return {"buyers": get_buyer_profiles(db, admin.company_id)}
 
 
 @app.get("/api/invoices/{invoice_id}")
@@ -1708,11 +1719,12 @@ def update_invoice(invoice_id: int, payload: schemas.InvoiceUpdate, admin=Depend
         "place_of_supply", "currency", "tax_mode", "round_off_enabled",
         "discount_percent", "shipping_charge", "amount_paid",
         "upi_id", "payment_terms", "notes", "terms_and_conditions",
+        "template_style", "seller_name", "seller_gstin", "seller_address", "seller_phone",
     ]
     data = payload.model_dump(exclude_unset=True)
     for field in scalar_fields:
         if field in data and data[field] is not None:
-            val = data[field].strip().upper() if field == "buyer_gstin" and isinstance(data[field], str) else data[field]
+            val = data[field].strip().upper() if field in ("buyer_gstin", "seller_gstin") and isinstance(data[field], str) else data[field]
             setattr(inv, field, val)
 
     if payload.items is not None:
@@ -1801,7 +1813,12 @@ def get_customer_bill_prefill(customer_id: int, admin=Depends(get_current_admin)
 
     deal = db.query(models.Deal).filter(models.Deal.customer_id == c.id).order_by(models.Deal.id.desc()).first()
     settings = db.query(models.Settings).filter(models.Settings.company_id == admin.company_id).first()
+    company = db.query(models.Company).filter(models.Company.id == admin.company_id).first()
     conv = db.query(models.Conversation).filter(models.Conversation.customer_id == c.id).order_by(models.Conversation.id.desc()).first()
+    last_inv = db.query(models.Invoice).filter(
+        models.Invoice.company_id == admin.company_id,
+        models.Invoice.customer_id == c.id
+    ).order_by(models.Invoice.id.desc()).first()
 
     items = []
     product_query = (deal.interested_product if deal and deal.interested_product else "")
@@ -1822,26 +1839,46 @@ def get_customer_bill_prefill(customer_id: int, admin=Depends(get_current_admin)
             "discount_pct": 0.0,
             "tax_rate": 5.0,
         })
+    elif last_inv and last_inv.items:
+        items = [
+            {
+                "product_id": it.product_id, "sku": it.sku or "", "name": it.name,
+                "hsn_sac": it.hsn_sac or "", "unit": it.unit or "pcs", "qty": it.qty,
+                "unit_price": it.unit_price, "discount_pct": it.discount_pct, "tax_rate": it.tax_rate,
+            }
+            for it in last_inv.items
+        ]
 
     recent_chat = ""
     if conv and conv.messages:
         cust_msgs = [m.text for m in conv.messages if m.sender == "customer"][-5:]
         recent_chat = "\n".join(cust_msgs)
 
+    from .billing_service import _resolve_seller_info
+    seller = _resolve_seller_info(last_inv, settings, company)
+
     return {
         "customer_id": c.id,
         "deal_id": deal.id if deal else None,
         "invoice_number": generate_next_invoice_number(db, admin.company_id, "Tax Invoice", settings.invoice_prefix if settings else None),
-        "buyer_name": c.name,
-        "buyer_company": c.buyer_company_name or "",
-        "buyer_phone": c.phone or "",
-        "buyer_email": c.email or "",
-        "buyer_address": c.city or "",
-        "place_of_supply": c.city or "",
+        "buyer_name": (last_inv.buyer_name if last_inv else None) or c.name,
+        "buyer_company": (last_inv.buyer_company if last_inv else None) or c.buyer_company_name or "",
+        "buyer_phone": (last_inv.buyer_phone if last_inv else None) or c.phone or "",
+        "buyer_email": (last_inv.buyer_email if last_inv else None) or c.email or "",
+        "buyer_gstin": (last_inv.buyer_gstin if last_inv else "") or "",
+        "buyer_address": (last_inv.buyer_address if last_inv else None) or c.city or "",
+        "place_of_supply": (last_inv.place_of_supply if last_inv else None) or c.city or "",
+        "tax_mode": (last_inv.tax_mode if last_inv else "cgst_sgst") or "cgst_sgst",
+        "template_style": (last_inv.template_style if last_inv else "classic_indigo") or "classic_indigo",
         "currency": (settings.currency if settings and settings.currency else "INR"),
-        "upi_id": (settings.upi_id if settings else "") or "",
-        "payment_terms": (settings.payment_terms if settings else "") or "50% advance, 50% prior to dispatch",
-        "terms_and_conditions": (settings.invoice_terms if settings else "") or "",
+        "upi_id": (last_inv.upi_id if last_inv and last_inv.upi_id else None) or seller["upi_id"],
+        "payment_terms": (last_inv.payment_terms if last_inv and last_inv.payment_terms else None) or (settings.payment_terms if settings else "") or "50% advance, 50% prior to dispatch",
+        "terms_and_conditions": (last_inv.terms_and_conditions if last_inv and last_inv.terms_and_conditions else None) or seller["invoice_terms"],
+        "seller_name": seller["business_name"],
+        "seller_gstin": seller["gst_number"],
+        "seller_address": seller["business_address"],
+        "seller_phone": seller["business_phone"],
+        "last_invoice_number": last_inv.invoice_number if last_inv else None,
         "recent_chat_text": recent_chat,
         "items": items,
     }

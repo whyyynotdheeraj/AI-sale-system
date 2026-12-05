@@ -11,7 +11,7 @@
     <!-- FontAwesome for Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Custom Style with Cache Buster -->
-    <link rel="stylesheet" href="style.css?v=20261205_bill1">
+    <link rel="stylesheet" href="style.css?v=20261205_bill3">
     <!-- Apply saved theme, color & font-size instantly to prevent flash -->
     <script>
         (function() {
@@ -1515,15 +1515,44 @@
             <div class="bill-studio-grid">
                 <!-- LEFT: INTERACTIVE EDITOR -->
                 <div class="bill-studio-editor">
-                    <!-- AI Auto-Fill Bar -->
+                    <!-- AI Auto-Fill & Quick Sample Bar -->
                     <div class="bill-ai-bar">
-                        <div style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 700; color: var(--color-primary); margin-bottom: 6px;">
-                            <i class="fa-solid fa-wand-magic-sparkles"></i> AI Magic Bill Fill (Hindi / Hinglish / WhatsApp Order Text)
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
+                            <span style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 700; color: var(--color-primary);">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> AI Magic Bill Fill (Hindi / Hinglish / Order Text)
+                            </span>
+                            <button type="button" class="btn-secondary btn-sm" id="bill-sample-btn" style="padding: 3px 9px; font-size: 0.72rem;"><i class="fa-solid fa-flask"></i> Load Sample Data</button>
                         </div>
                         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                             <input type="text" class="form-input" id="bill-ai-prompt" placeholder="e.g. 200 pcs Cotton Kurti @240, 50 Linen Shirt @420, 5% disc for Ramesh GST 08AABCU..." style="flex: 1; min-width: 200px;">
                             <button type="button" class="btn-primary btn-sm" id="bill-ai-extract-btn"><i class="fa-solid fa-bolt"></i> AI Fill</button>
                             <button type="button" class="btn-secondary btn-sm" id="bill-ai-chat-btn" title="Auto-read buyer's latest chat messages" style="display: none;"><i class="fa-solid fa-comments"></i> Read Chat</button>
+                        </div>
+                    </div>
+
+                    <!-- Editable Seller / Company Header -->
+                    <div class="bill-form-section">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                            <span class="bill-section-heading" style="margin: 0;">0. Your Company / Seller Header</span>
+                            <button type="button" class="btn-secondary btn-sm" id="bill-save-seller-default-btn" style="padding: 3px 9px; font-size: 0.72rem;" title="Save this company name & GSTIN as default for future bills"><i class="fa-solid fa-bookmark"></i> Set Default Company</button>
+                        </div>
+                        <div class="bill-grid-2">
+                            <div>
+                                <label class="form-label">Your Business / Company Name *</label>
+                                <input type="text" class="form-input" id="bill-seller-name" placeholder="e.g. Kesar Fashion Hub">
+                            </div>
+                            <div>
+                                <label class="form-label">Your GSTIN</label>
+                                <input type="text" class="form-input" id="bill-seller-gstin" placeholder="e.g. 08AABCU9603R1ZM" style="text-transform: uppercase;">
+                            </div>
+                            <div>
+                                <label class="form-label">Business Phone</label>
+                                <input type="text" class="form-input" id="bill-seller-phone" placeholder="+91 98765 43210">
+                            </div>
+                            <div>
+                                <label class="form-label">Business Address / City</label>
+                                <input type="text" class="form-input" id="bill-seller-address" placeholder="Ring Road, Surat, Gujarat">
+                            </div>
                         </div>
                     </div>
 
@@ -1580,17 +1609,21 @@
 
                     <!-- Buyer Info -->
                     <div class="bill-form-section">
-                        <div class="bill-section-heading">2. Buyer / Customer Details</div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                            <span class="bill-section-heading" style="margin: 0;">2. Buyer / Customer Details</span>
+                            <button type="button" class="btn-secondary btn-sm" id="bill-clone-last-items-btn" style="display: none; padding: 3px 9px; font-size: 0.72rem; color: var(--color-primary);"><i class="fa-solid fa-rotate-left"></i> Load Last Items</button>
+                        </div>
+                        <datalist id="bill-buyer-datalist"></datalist>
                         <div class="bill-grid-2">
                             <div>
-                                <label class="form-label">Link CRM Customer (Optional)</label>
+                                <label class="form-label">Select Saved Buyer / CRM Lead (Auto-Fills)</label>
                                 <select class="form-select" id="bill-customer-select">
-                                    <option value="">-- Walk-in / Manual Buyer --</option>
+                                    <option value="">-- Walk-in / New Buyer --</option>
                                 </select>
                             </div>
                             <div>
                                 <label class="form-label">Buyer Name *</label>
-                                <input type="text" class="form-input" id="bill-buyer-name" placeholder="Full Name">
+                                <input type="text" list="bill-buyer-datalist" class="form-input" id="bill-buyer-name" placeholder="Full Name (type past buyer to auto-fill)">
                             </div>
                             <div>
                                 <label class="form-label">Company / Firm Name</label>
@@ -1681,8 +1714,24 @@
                     </div>
                 </div>
 
-                <!-- RIGHT: LIVE A4 PRINT PREVIEW -->
+                <!-- RIGHT: TEMPLATE SWITCHER + LIVE A4 PRINT PREVIEW -->
                 <div class="bill-studio-preview-wrap">
+                    <div class="bill-template-toolbar">
+                        <div style="font-size: 0.72rem; font-weight: 700; color: #334155; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center;">
+                            <span><i class="fa-solid fa-palette" style="color: var(--color-primary); margin-right: 4px;"></i> Choose Bill Design Preview (8 Styles)</span>
+                            <span id="bill-active-tpl-label" style="color: var(--color-primary);">Classic Executive</span>
+                        </div>
+                        <div class="bill-template-pills" id="bill-template-picker">
+                            <button type="button" class="bill-tpl-pill active" data-tpl="classic_indigo"><span class="tpl-dot" style="background:#4f46e5;"></span>Classic</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="gst_formal"><span class="tpl-dot" style="background:#0f172a;"></span>Indian GST Box</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="modern_stripe"><span class="tpl-dot" style="background:#0d9488;"></span>Teal Stripe</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="luxury_gold"><span class="tpl-dot" style="background:#b45309;"></span>Royal Gold</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="minimal_swiss"><span class="tpl-dot" style="background:#64748b;"></span>Swiss Clean</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="corporate_slate"><span class="tpl-dot" style="background:#1e293b;"></span>Corporate Slate</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="warm_retail"><span class="tpl-dot" style="background:#e11d48;"></span>Coral Retail</button>
+                            <button type="button" class="bill-tpl-pill" data-tpl="thermal_pos"><span class="tpl-dot" style="background:#334155;"></span>80mm Slip</button>
+                        </div>
+                    </div>
                     <div id="bill-a4-preview" class="bill-a4-paper"></div>
                 </div>
             </div>
@@ -1700,7 +1749,7 @@
         </div>
     </div>
 
-    <script src="billing.js?v=20261205_bill2"></script>
+    <script src="billing.js?v=20261205_bill3"></script>
     <script src="script.js?v=20261205_bill1"></script>
 </body>
 </html>
