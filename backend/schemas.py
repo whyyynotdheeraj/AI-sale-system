@@ -323,3 +323,57 @@ class WorkflowTaskResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+# ── Auto-Inventory & Live Stock Schemas ──────────────────────
+
+class ProductCreate(BaseModel):
+    sku: Optional[str] = None
+    name: str
+    category: Optional[str] = "General"
+    variant: Optional[str] = None
+    unit_price: Optional[float] = 0.0
+    moq: Optional[int] = 1
+    stock_qty: Optional[int] = 0
+    low_stock_threshold: Optional[int] = 10
+    unit: Optional[str] = "pcs"
+
+
+class ProductUpdate(BaseModel):
+    sku: Optional[str] = None
+    name: Optional[str] = None
+    category: Optional[str] = None
+    variant: Optional[str] = None
+    unit_price: Optional[float] = None
+    moq: Optional[int] = None
+    stock_qty: Optional[int] = None
+    stock_delta: Optional[int] = None
+    low_stock_threshold: Optional[int] = None
+    unit: Optional[str] = None
+
+
+class ProductResponse(BaseModel):
+    id: int
+    company_id: int
+    sku: str
+    name: str
+    category: str
+    variant: Optional[str] = None
+    unit_price: float
+    moq: int
+    stock_qty: int
+    low_stock_threshold: int
+    unit: str
+    created_at: str
+    updated_at: str
+    class Config:
+        from_attributes = True
+
+
+class ProductBulkUpsertRequest(BaseModel):
+    items: List[ProductCreate]
+    reason: Optional[str] = "Magic Auto-Import"
+
+
+class MagicImportTextRequest(BaseModel):
+    text: str
+

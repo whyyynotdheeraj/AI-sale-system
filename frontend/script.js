@@ -1884,17 +1884,308 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Products & Knowledge Base Loader
+    // Products, Live Inventory & Magic Auto-Import
+    let inventoryProductsCache = [];
+    let magicPreviewItems = [];
+
+    function renderInventoryTable() {
+        const tbody = document.getElementById('inventory-tbody');
+        if (!tbody) return;
+        const q = (document.getElementById('inventory-search')?.value || '').trim().toLowerCase();
+        const filtered = inventoryProductsCache.filter(p => {
+            if (!q) return true;
+            return (p.name || '').toLowerCase().includes(q) ||
+                (p.sku || '').toLowerCase().includes(q) ||
+                (p.category || '').toLowerCase().includes(q) ||
+                (p.variant || '').toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 26px; color: var(--text-muted);">No products yet. Upload a bill photo/CSV or type stock above to auto-setup in seconds.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(p => {
+            const qty = p.stock_qty ?? 0;
+            const thresh = p.low_stock_threshold ?? 10;
+            let statusBadge = '<span class="badge-status" style="background: rgba(16,185,129,0.12); color: #10b981;">In Stock</span>';
+            if (qty <= 0) {
+                statusBadge = '<span class="badge-status" style="background: rgba(239,68,68,0.12); color: #ef4444;">Out of Stock</span>';
+            } else if (qty <= thresh) {
+                statusBadge = '<span class="badge-status" style="background: rgba(245,158,11,0.14); color: #f59e0b;">Low Stock</span>';
+            }
+            return `
+                <tr>
+                    <td><span class="tag-badge" style="font-family: monospace;">${escapeHtml(p.sku)}</span></td>
+                    <td>
+                        <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(p.name)}</div>
+                        <div style="font-size: 0.74rem; color: var(--text-muted);">${escapeHtml([p.category, p.variant].filter(Boolean).join(' • '))}</div>
+                    </td>
+                    <td style="font-weight: 600;">${Number(p.unit_price || 0).toLocaleString()}</td>
+                    <td>${escapeHtml(String(p.moq || 1))} ${escapeHtml(p.unit || 'pcs')}</td>
+                    <td>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <button type="button" class="btn-icon-xs inv-adj-btn" data-id="${p.id}" data-delta="-10" title="Subtract 10">-10</button>
+                            <strong style="min-width: 46px; text-align: center; color: var(--text-main);">${qty}</strong>
+                            <button type="button" class="btn-icon-xs inv-adj-btn" data-id="${p.id}" data-delta="10" title="Add 10">+10</button>
+                        </div>
+                    </td>
+                    <td>${statusBadge}</td>
+                    <td>
+                        <button type="button" class="btn-icon delete inv-del-btn" data-id="${p.id}" title="Delete Product"><i class="fa-solid fa-trash"></i></button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        tbody.querySelectorAll('.inv-adj-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = btn.dataset.id;
+                const delta = parseInt(btn.dataset.delta, 10);
+                const res = await fetch(`/api/products/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stock_delta: delta })
+                });
+                if (res.ok) {
+                    loadProductsKnowledge();
+                    showToast(`Stock adjusted (${delta > 0 ? '+' + delta : delta})`, 'success');
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.inv-del-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Remove this product from inventory?')) return;
+                const res = await fetch(`/api/products/${btn.dataset.id}`, { method: 'DELETE' });
+                if (res.ok) {
+                    showToast('Product removed', 'success');
+                    loadProductsKnowledge();
+                }
+            });
+        });
+    }
+
+    function renderMagicPreviewTable() {
+        const wrap = document.getElementById('magic-preview-wrap');
+        const tbody = document.getElementById('magic-preview-tbody');
+        if (!wrap || !tbody) return;
+        if (!magicPreviewItems || magicPreviewItems.length === 0) {
+            wrap.style.display = 'none';
+            tbody.innerHTML = '';
+            return;
+        }
+        wrap.style.display = 'block';
+        tbody.innerHTML = magicPreviewItems.map((item, idx) => `
+            <tr data-idx="${idx}">
+                <td><input type="text" class="form-input magic-field" data-idx="${idx}" data-key="sku" value="${escapeHtml(item.sku || '')}" placeholder="Auto" style="padding: 4px 8px; font-size: 0.78rem; width: 84px;"></td>
+                <td><input type="text" class="form-input magic-field" data-idx="${idx}" data-key="name" value="${escapeHtml(item.name || '')}" style="padding: 4px 8px; font-size: 0.78rem; min-width: 150px;"></td>
+                <td><input type="text" class="form-input magic-field" data-idx="${idx}" data-key="category" value="${escapeHtml(item.category || 'General')}" style="padding: 4px 8px; font-size: 0.78rem; width: 95px;"></td>
+                <td><input type="text" class="form-input magic-field" data-idx="${idx}" data-key="variant" value="${escapeHtml(item.variant || '')}" style="padding: 4px 8px; font-size: 0.78rem; width: 95px;"></td>
+                <td><input type="number" class="form-input magic-field" data-idx="${idx}" data-key="stock_qty" value="${Number(item.stock_qty || 0)}" style="padding: 4px 8px; font-size: 0.78rem; width: 76px;"></td>
+                <td><input type="number" class="form-input magic-field" data-idx="${idx}" data-key="unit_price" value="${Number(item.unit_price || 0)}" style="padding: 4px 8px; font-size: 0.78rem; width: 84px;"></td>
+                <td><input type="number" class="form-input magic-field" data-idx="${idx}" data-key="moq" value="${Number(item.moq || 1)}" style="padding: 4px 8px; font-size: 0.78rem; width: 68px;"></td>
+                <td><button type="button" class="btn-icon-xs magic-remove-row" data-idx="${idx}" title="Remove Row"><i class="fa-solid fa-xmark"></i></button></td>
+            </tr>
+        `).join('');
+
+        tbody.querySelectorAll('.magic-field').forEach(inp => {
+            inp.addEventListener('input', () => {
+                const i = parseInt(inp.dataset.idx, 10);
+                const k = inp.dataset.key;
+                if (!magicPreviewItems[i]) return;
+                magicPreviewItems[i][k] = ['stock_qty', 'moq'].includes(k)
+                    ? (parseInt(inp.value, 10) || 0)
+                    : (k === 'unit_price' ? (parseFloat(inp.value) || 0) : inp.value);
+            });
+        });
+
+        tbody.querySelectorAll('.magic-remove-row').forEach(btn => {
+            btn.addEventListener('click', () => {
+                magicPreviewItems.splice(parseInt(btn.dataset.idx, 10), 1);
+                renderMagicPreviewTable();
+            });
+        });
+    }
+
+    document.getElementById('inventory-search')?.addEventListener('input', renderInventoryTable);
+
+    document.getElementById('add-manual-product-btn')?.addEventListener('click', () => {
+        const f = document.getElementById('manual-product-form');
+        if (f) f.style.display = f.style.display === 'none' ? 'block' : 'none';
+    });
+    document.getElementById('cancel-manual-product-btn')?.addEventListener('click', () => {
+        const f = document.getElementById('manual-product-form');
+        if (f) f.style.display = 'none';
+    });
+    document.getElementById('save-manual-product-btn')?.addEventListener('click', async function() {
+        const name = document.getElementById('man-prod-name')?.value.trim();
+        if (!name) return showToast('Product name is required', 'error');
+        this.disabled = true;
+        try {
+            const payload = {
+                sku: document.getElementById('man-prod-sku')?.value.trim() || null,
+                name,
+                category: document.getElementById('man-prod-cat')?.value.trim() || 'General',
+                variant: document.getElementById('man-prod-var')?.value.trim() || null,
+                stock_qty: parseInt(document.getElementById('man-prod-qty')?.value, 10) || 0,
+                unit_price: parseFloat(document.getElementById('man-prod-price')?.value) || 0,
+                moq: parseInt(document.getElementById('man-prod-moq')?.value, 10) || 1
+            };
+            const res = await fetch('/api/products', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                ['man-prod-sku', 'man-prod-name', 'man-prod-cat', 'man-prod-var', 'man-prod-qty', 'man-prod-price', 'man-prod-moq'].forEach(id => {
+                    const el = document.getElementById(id); if (el) el.value = '';
+                });
+                document.getElementById('manual-product-form').style.display = 'none';
+                showToast('Product saved to inventory!', 'success');
+                loadProductsKnowledge();
+            } else {
+                showToast('Failed to save product', 'error');
+            }
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    // Magic Auto-Import: Upload Photo / PDF / CSV
+    document.getElementById('magic-upload-trigger-btn')?.addEventListener('click', () => {
+        document.getElementById('magic-inv-file-input')?.click();
+    });
+    document.getElementById('magic-inv-file-input')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const statusEl = document.getElementById('magic-inv-status');
+        if (statusEl) statusEl.textContent = `Analyzing "${file.name}" with AI...`;
+        const formData = new FormData();
+        formData.append('file', file);
+        try {
+            const res = await fetch('/api/products/magic-import', { method: 'POST', body: formData });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.items && data.items.length > 0) {
+                magicPreviewItems = data.items;
+                renderMagicPreviewTable();
+                if (statusEl) statusEl.textContent = `Extracted ${data.items.length} item(s) from "${file.name}" — review & click Confirm!`;
+                showToast(`Extracted ${data.items.length} products automatically!`, 'success');
+            } else {
+                if (statusEl) statusEl.textContent = `No structured items found in "${file.name}". Try typing/pasting lines below.`;
+                showToast('Could not extract items from file', 'error');
+            }
+        } catch (err) {
+            if (statusEl) statusEl.textContent = 'Error analyzing file';
+            showToast('Error analyzing uploaded file', 'error');
+        } finally {
+            e.target.value = '';
+        }
+    });
+
+    // Magic Auto-Import: Voice Dictation
+    document.getElementById('magic-inv-voice-btn')?.addEventListener('click', () => {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) return showToast('Voice input is not supported in this browser.', 'error');
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'en-IN';
+        const statusEl = document.getElementById('magic-inv-status');
+        if (statusEl) statusEl.textContent = 'Listening... speak product name, qty, price, MOQ';
+        recognition.onresult = (evt) => {
+            const spoken = evt.results?.[0]?.[0]?.transcript || '';
+            const box = document.getElementById('magic-inv-text');
+            if (box && spoken) box.value = (box.value ? box.value + '; ' : '') + spoken;
+            if (statusEl) statusEl.textContent = 'Voice captured! Click Auto-Extract.';
+        };
+        recognition.onerror = () => { if (statusEl) statusEl.textContent = ''; };
+        recognition.start();
+    });
+
+    // Magic Auto-Import: Extract from Text
+    document.getElementById('magic-extract-btn')?.addEventListener('click', async function() {
+        const text = (document.getElementById('magic-inv-text')?.value || '').trim();
+        if (!text) return showToast('Enter or dictate product text first', 'error');
+        const statusEl = document.getElementById('magic-inv-status');
+        this.disabled = true;
+        if (statusEl) statusEl.textContent = 'Extracting inventory items...';
+        try {
+            const res = await fetch('/api/products/magic-import-text', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.items && data.items.length > 0) {
+                magicPreviewItems = data.items;
+                renderMagicPreviewTable();
+                if (statusEl) statusEl.textContent = `Extracted ${data.items.length} item(s) — review & click Confirm!`;
+                showToast(`Extracted ${data.items.length} products!`, 'success');
+            } else {
+                if (statusEl) statusEl.textContent = 'Could not detect product items. Include product name, qty, or price.';
+                showToast('No items detected', 'error');
+            }
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    document.getElementById('magic-discard-btn')?.addEventListener('click', () => {
+        magicPreviewItems = [];
+        renderMagicPreviewTable();
+        const statusEl = document.getElementById('magic-inv-status');
+        if (statusEl) statusEl.textContent = '';
+    });
+
+    document.getElementById('magic-confirm-save-btn')?.addEventListener('click', async function() {
+        if (!magicPreviewItems || magicPreviewItems.length === 0) return;
+        this.disabled = true;
+        try {
+            const res = await fetch('/api/products/bulk-upsert', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: magicPreviewItems, reason: 'Magic Auto-Import' })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+                showToast(`Added/updated ${data.count || magicPreviewItems.length} products in Live Stock!`, 'success');
+                magicPreviewItems = [];
+                renderMagicPreviewTable();
+                const box = document.getElementById('magic-inv-text');
+                if (box) box.value = '';
+                const statusEl = document.getElementById('magic-inv-status');
+                if (statusEl) statusEl.textContent = '';
+                loadProductsKnowledge();
+            } else {
+                showToast('Failed to save extracted items', 'error');
+            }
+        } finally {
+            this.disabled = false;
+        }
+    });
+
     async function loadProductsKnowledge() {
         const summaryEl = document.getElementById('products-brain-summary');
         const gridEl = document.getElementById('products-knowledge-grid');
         if (!summaryEl || !gridEl) return;
 
         try {
-            const [brainRes, kbRes] = await Promise.all([
+            const [invRes, brainRes, kbRes] = await Promise.all([
+                fetch('/api/products'),
                 fetch('/api/company-brain'),
                 fetch('/api/knowledge-base')
             ]);
+
+            if (invRes.ok) {
+                const invData = await invRes.json();
+                inventoryProductsCache = invData.products || [];
+                const st = invData.stats || {};
+                const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                setTxt('inv-stat-skus', st.total_skus ?? 0);
+                setTxt('inv-stat-units', (st.total_units ?? 0).toLocaleString());
+                setTxt('inv-stat-low', st.low_stock_alerts ?? 0);
+                setTxt('inv-stat-value', Number(st.total_value ?? 0).toLocaleString());
+                renderInventoryTable();
+            }
 
             if (brainRes.ok) {
                 const b = await brainRes.json();
@@ -1909,7 +2200,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="chunk-body">${escapeHtml(b.pricing_tiers || 'Not configured yet.')}</div>
                         </div>
                         <div class="knowledge-chunk-card">
-                            <div class="chunk-meta"><span>Shipping & Delivery</span><i class="fa-solid fa-truck-fast" style="color:var(--color-accent);"></i></div>
+                            <div class="chunk-meta"><span>Shipping &amp; Delivery</span><i class="fa-solid fa-truck-fast" style="color:var(--color-accent);"></i></div>
                             <div class="chunk-body">${escapeHtml(b.shipping_policy || 'Not configured yet.')}</div>
                         </div>
                         <div class="knowledge-chunk-card">

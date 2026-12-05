@@ -624,7 +624,11 @@ def update_customer(customer_id: int, update_data: schemas.CustomerUpdate, admin
     
     db.commit()
     db.refresh(c)
-    if deal: db.refresh(deal)
+    if deal:
+        db.refresh(deal)
+        if (deal.stage or "").strip().lower() == "closed won":
+            from .inventory_service import deduct_stock_for_deal
+            deduct_stock_for_deal(db, admin.company_id, deal)
     
     return get_customer(customer_id, admin=admin, db=db)
 
@@ -1322,5 +1326,126 @@ def get_telemetry_logs(admin=Depends(get_current_admin), db: Session = Depends(g
         models.AITelemetryLog.company_id == admin.company_id
     ).order_by(models.AITelemetryLog.id.desc()).limit(50).all()
     return logs
+
+# ── Auto-Inventory & Magic Extraction Endpoints ───────────────
+
+def _serialize_product(p: models.Product) -> dict:
+    return {
+        "id": p.id,
+        "company_id": p.company_id,
+        "sku": p.sku,
+        "name": p.name,
+        "category": p.category or "General",
+        "variant": p.variant,
+        "unit_price": p.unit_price or 0.0,
+        "moq": p.moq or 1,
+        "stock_qty": p.stock_qty or 0,
+        "low_stock_threshold": p.low_stock_threshold or 10,
+        "unit": p.unit or "pcs",
+        "created_at": p.created_at or "",
+        "updated_at": p.updated_at or "",
+    }
+
+@app.get("/api/products")
+def list_inventory_products(admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import compute_inventory_stats
+    products = db.query(models.Product).filter(
+        models.Product.company_id == admin.company_id
+    ).order_by(models.Product.id.desc()).all()
+    movements = db.query(models.StockMovement).filter(
+        models.StockMovement.company_id == admin.company_id
+    ).order_by(models.StockMovement.id.desc()).limit(15).all()
+    prod_name_map = {p.id: p.name for p in products}
+    return {
+        "stats": compute_inventory_stats(products),
+        "products": [_serialize_product(p) for p in products],
+        "recent_movements": [
+            {
+                "id": m.id,
+                "product_id": m.product_id,
+                "product_name": prod_name_map.get(m.product_id, f"Product #{m.product_id}"),
+                "change_qty": m.change_qty,
+                "reason": m.reason,
+                "created_at": m.created_at,
+            }
+            for m in movements
+        ],
+    }
+
+@app.post("/api/products")
+def create_inventory_product(item: schemas.ProductCreate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import upsert_products
+    saved = upsert_products(db, admin.company_id, [item.model_dump()], reason="Manual Add")
+    return _serialize_product(saved[0])
+
+@app.put("/api/products/{product_id}")
+def update_inventory_product(product_id: int, update: schemas.ProductUpdate, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import adjust_product_stock
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id,
+        models.Product.company_id == admin.company_id
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    if update.stock_delta is not None and update.stock_delta != 0:
+        adjust_product_stock(db, admin.company_id, product, int(update.stock_delta), reason="Quick Stock Adjust")
+
+    data = update.model_dump(exclude_unset=True)
+    if "stock_qty" in data and data["stock_qty"] is not None and update.stock_delta is None:
+        delta = int(data["stock_qty"]) - (product.stock_qty or 0)
+        if delta != 0:
+            adjust_product_stock(db, admin.company_id, product, delta, reason="Manual Stock Edit")
+
+    for field in ("sku", "name", "category", "variant", "unit_price", "moq", "low_stock_threshold", "unit"):
+        if field in data and data[field] is not None:
+            setattr(product, field, data[field])
+
+    product.updated_at = datetime.datetime.utcnow().isoformat() + "Z"
+    db.commit()
+    db.refresh(product)
+    return _serialize_product(product)
+
+@app.delete("/api/products/{product_id}")
+def delete_inventory_product(product_id: int, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    product = db.query(models.Product).filter(
+        models.Product.id == product_id,
+        models.Product.company_id == admin.company_id
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    db.query(models.StockMovement).filter(
+        models.StockMovement.product_id == product.id
+    ).delete(synchronize_session=False)
+    db.delete(product)
+    db.commit()
+    return {"status": "success"}
+
+@app.post("/api/products/magic-import")
+async def magic_import_inventory_file(file: UploadFile = File(...), admin=Depends(get_current_admin)):
+    from .inventory_service import magic_extract_inventory
+    content_bytes = await file.read()
+    if len(content_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (Max 10MB)")
+    result = magic_extract_inventory(
+        file_bytes=content_bytes,
+        filename=file.filename or "upload.txt",
+        mime_type=file.content_type or "",
+    )
+    return result
+
+@app.post("/api/products/magic-import-text")
+def magic_import_inventory_text(req: schemas.MagicImportTextRequest, admin=Depends(get_current_admin)):
+    from .inventory_service import magic_extract_inventory
+    if not (req.text or "").strip():
+        raise HTTPException(status_code=400, detail="Please enter or dictate product details first.")
+    return magic_extract_inventory(raw_text=req.text)
+
+@app.post("/api/products/bulk-upsert")
+def bulk_upsert_inventory(req: schemas.ProductBulkUpsertRequest, admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    from .inventory_service import upsert_products
+    items = [item.model_dump() for item in req.items]
+    saved = upsert_products(db, admin.company_id, items, reason=req.reason or "Magic Auto-Import")
+    return {"status": "success", "count": len(saved), "products": [_serialize_product(p) for p in saved]}
 
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

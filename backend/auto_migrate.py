@@ -284,6 +284,36 @@ def run_auto_migrations(engine):
             );
         """, "CREATE TABLE ai_telemetry_logs")
 
+        _exec(conn, f"""
+            CREATE TABLE IF NOT EXISTS products (
+                id {pk},
+                company_id INTEGER REFERENCES companies(id),
+                sku VARCHAR,
+                name VARCHAR,
+                category VARCHAR DEFAULT 'General',
+                variant VARCHAR,
+                unit_price FLOAT DEFAULT 0.0,
+                moq INTEGER DEFAULT 1,
+                stock_qty INTEGER DEFAULT 0,
+                low_stock_threshold INTEGER DEFAULT 10,
+                unit VARCHAR DEFAULT 'pcs',
+                created_at VARCHAR,
+                updated_at VARCHAR
+            );
+        """, "CREATE TABLE products")
+
+        _exec(conn, f"""
+            CREATE TABLE IF NOT EXISTS stock_movements (
+                id {pk},
+                company_id INTEGER REFERENCES companies(id),
+                product_id INTEGER REFERENCES products(id),
+                change_qty INTEGER,
+                reason VARCHAR,
+                reference_deal_id INTEGER,
+                created_at VARCHAR
+            );
+        """, "CREATE TABLE stock_movements")
+
         # ══════════════════════════════════════════════════════
         # SECTION 2 — ADD MISSING COLUMNS TO EXISTING TABLES
         # PostgreSQL 9.6+ supports IF NOT EXISTS on ADD COLUMN

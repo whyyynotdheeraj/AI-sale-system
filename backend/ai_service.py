@@ -108,6 +108,12 @@ def generate_sales_reply(
     if db and customer:
         long_term_memory = LongTermMemoryManager.get_customer_memory_context(db, customer.id)
 
+    # Live Inventory Context (quote exact stock & prices)
+    inventory_context = ""
+    if db:
+        from .inventory_service import get_live_inventory_context
+        inventory_context = get_live_inventory_context(db, company_id)
+
     # Channel Context
     channel_type = conversation.channel if conversation else "WhatsApp"
 
@@ -118,6 +124,8 @@ def generate_sales_reply(
 CURRENT COMMUNICATION CHANNEL: {channel_type.upper()}
 
 {brain_prompt}
+
+{inventory_context}
 
 {rag_evidence}
 

@@ -229,3 +229,33 @@ class AITelemetryLog(Base):
     fallback_used = Column(Boolean, default=False)
     created_at = Column(String)
 
+
+class Product(Base):
+    """Live SKU inventory managed manually or auto-extracted by AI Vision/Docs."""
+    __tablename__ = "products"
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), index=True)
+    sku = Column(String, index=True)
+    name = Column(String, index=True)
+    category = Column(String, default="General")
+    variant = Column(String, nullable=True)  # e.g. "S-XXL / Red"
+    unit_price = Column(Float, default=0.0)
+    moq = Column(Integer, default=1)
+    stock_qty = Column(Integer, default=0)
+    low_stock_threshold = Column(Integer, default=10)
+    unit = Column(String, default="pcs")
+    created_at = Column(String)
+    updated_at = Column(String)
+
+
+class StockMovement(Base):
+    """Audit trail of inventory additions, manual edits, and auto deal deductions."""
+    __tablename__ = "stock_movements"
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), index=True)
+    change_qty = Column(Integer)  # +N for restock, -N for order deduction
+    reason = Column(String)
+    reference_deal_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(String)
+

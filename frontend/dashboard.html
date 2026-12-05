@@ -1075,22 +1075,133 @@
                 </div>
             </div>
 
-            <!-- PRODUCTS & CATALOG KNOWLEDGE PAGE -->
+            <!-- PRODUCTS & AI AUTO-INVENTORY PAGE -->
             <div id="products-page" style="display: none; flex-direction: column; gap: 20px; padding: 24px; overflow-y: auto;">
                 <div class="directory-page-header">
                     <div style="display: flex; align-items: center; gap: 12px;">
                         <button class="btn-icon" id="products-back-btn" title="Back to Inbox"><i class="fa-solid fa-arrow-left"></i></button>
-                        <h2 style="font-size: 22px; font-weight: 700; color: var(--text-main); margin: 0;">Products & Catalog Brain</h2>
+                        <h2 style="font-size: 22px; font-weight: 700; color: var(--text-main); margin: 0;">Products & AI Auto-Inventory</h2>
                     </div>
-                    <button class="btn-primary btn-sm" id="products-goto-brain-btn"><i class="fa-solid fa-sliders"></i> Edit Commercial Rules</button>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button class="btn-secondary btn-sm" id="add-manual-product-btn"><i class="fa-solid fa-plus"></i> Add Item</button>
+                        <button class="btn-primary btn-sm" id="products-goto-brain-btn"><i class="fa-solid fa-sliders"></i> Commercial Rules</button>
+                    </div>
                 </div>
+
+                <!-- Inventory KPI Strip -->
+                <div class="analytics-kpi-row">
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(79,70,229,0.12); color: var(--color-primary);"><i class="fa-solid fa-boxes-stacked"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-stat-skus">0</span><span class="kpi-label">Total SKUs</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(6,182,212,0.12); color: var(--color-accent);"><i class="fa-solid fa-cubes"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-stat-units">0</span><span class="kpi-label">Ready Units</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(245,158,11,0.12); color: #f59e0b;"><i class="fa-solid fa-triangle-exclamation"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-stat-low">0</span><span class="kpi-label">Low Stock Alerts</span></div></div>
+                    <div class="analytics-kpi-card"><div class="kpi-icon" style="background: rgba(16,185,129,0.12); color: #10b981;"><i class="fa-solid fa-indian-rupee-sign"></i></div><div class="kpi-info"><span class="kpi-value" id="inv-stat-value">0</span><span class="kpi-label">Inventory Value</span></div></div>
+                </div>
+
+                <!-- Magic Zero-Typing Auto-Import Card -->
+                <div class="directory-card" style="border: 1px solid rgba(var(--color-primary-rgb), 0.35);">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+                        <div>
+                            <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--text-main);">
+                                <i class="fa-solid fa-wand-magic-sparkles" style="color: var(--color-primary); margin-right: 6px;"></i>Magic Auto-Inventory (Zero Typing)
+                            </h3>
+                            <p style="margin: 4px 0 0 0; font-size: 0.82rem; color: var(--text-muted);">
+                                Upload a Supplier Bill Photo, PDF Catalog, CSV Price List — or type/speak stock in plain Hindi/English. AI extracts SKUs, rates, MOQ &amp; stock automatically.
+                            </p>
+                        </div>
+                        <div>
+                            <input type="file" id="magic-inv-file-input" accept=".png,.jpg,.jpeg,.webp,.pdf,.csv,.tsv,.txt" style="display: none;">
+                            <button type="button" class="btn-primary btn-sm" id="magic-upload-trigger-btn"><i class="fa-solid fa-camera"></i> Upload Bill Photo / PDF / CSV</button>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap;">
+                        <textarea class="form-textarea" id="magic-inv-text" rows="2" placeholder="Or type / speak e.g. Cotton Kurti S-XXL 300 pcs ₹450 MOQ 50; Denim Jacket 120 pcs ₹850 MOQ 20" style="flex: 1; min-width: 240px;"></textarea>
+                        <div style="display: flex; flex-direction: column; gap: 8px;">
+                            <button type="button" class="btn-secondary btn-sm" id="magic-inv-voice-btn" title="Speak Inventory"><i class="fa-solid fa-microphone"></i> Voice</button>
+                            <button type="button" class="btn-primary btn-sm" id="magic-extract-btn"><i class="fa-solid fa-bolt"></i> Auto-Extract</button>
+                        </div>
+                    </div>
+                    <div id="magic-inv-status" style="margin-top: 8px; font-size: 0.8rem; color: var(--color-primary); font-weight: 600;"></div>
+
+                    <!-- Extracted Preview Table -->
+                    <div id="magic-preview-wrap" style="display: none; margin-top: 16px; border-top: 1px solid var(--border-color); padding-top: 14px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+                            <strong style="font-size: 0.9rem; color: var(--text-main);">Review Extracted Items (Editable)</strong>
+                            <div style="display: flex; gap: 8px;">
+                                <button type="button" class="btn-secondary btn-sm" id="magic-discard-btn">Discard</button>
+                                <button type="button" class="btn-primary btn-sm" id="magic-confirm-save-btn"><i class="fa-solid fa-check"></i> Confirm &amp; Add All to Stock</button>
+                            </div>
+                        </div>
+                        <div style="overflow-x: auto;">
+                            <table class="team-table" id="magic-preview-table">
+                                <thead>
+                                    <tr>
+                                        <th>SKU</th>
+                                        <th>Product Name</th>
+                                        <th>Category</th>
+                                        <th>Variant</th>
+                                        <th>Qty</th>
+                                        <th>Price</th>
+                                        <th>MOQ</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="magic-preview-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Optional Manual Add Item Form -->
+                <div class="directory-card" id="manual-product-form" style="display: none;">
+                    <h3 style="margin: 0 0 12px 0; font-size: 0.98rem; font-weight: 700; color: var(--text-main);">Add / Restock Product Manually</h3>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px;">
+                        <input type="text" class="form-input" id="man-prod-sku" placeholder="SKU (auto if blank)">
+                        <input type="text" class="form-input" id="man-prod-name" placeholder="Product Name *">
+                        <input type="text" class="form-input" id="man-prod-cat" placeholder="Category (e.g. Kurtis)">
+                        <input type="text" class="form-input" id="man-prod-var" placeholder="Variant (S-XXL)">
+                        <input type="number" class="form-input" id="man-prod-qty" placeholder="Stock Qty">
+                        <input type="number" class="form-input" id="man-prod-price" placeholder="Unit Price">
+                        <input type="number" class="form-input" id="man-prod-moq" placeholder="MOQ (default 1)">
+                    </div>
+                    <div style="display: flex; gap: 8px; margin-top: 12px;">
+                        <button type="button" class="btn-primary btn-sm" id="save-manual-product-btn">Save Product</button>
+                        <button type="button" class="btn-secondary btn-sm" id="cancel-manual-product-btn">Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Live Stock Inventory Table -->
+                <div class="directory-card" style="overflow-x: auto;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+                        <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-main);">Live Stock Register</h3>
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <input type="search" id="inventory-search" class="form-input" placeholder="Search SKU / product..." style="width: 220px;">
+                            <button class="btn-secondary btn-sm" id="products-refresh-btn"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <table class="team-table">
+                        <thead>
+                            <tr>
+                                <th>SKU</th>
+                                <th>Product</th>
+                                <th>Price</th>
+                                <th>MOQ</th>
+                                <th>Live Stock</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="inventory-tbody">
+                            <tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--text-muted);">Loading live inventory...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
                 <div class="directory-card" id="products-brain-summary">
                     <div style="color: var(--text-muted); font-size: 0.9rem;">Loading catalog summary and commercial rules...</div>
                 </div>
                 <div class="directory-card">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-                        <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-main);">Indexed Catalog & Knowledge Chunks</h3>
-                        <button class="btn-secondary btn-sm" id="products-refresh-btn"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
+                        <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-main);">Indexed Catalog &amp; Knowledge Chunks</h3>
                     </div>
                     <div class="knowledge-grid" id="products-knowledge-grid">
                         <div style="color: var(--text-muted); font-size: 0.85rem;">Loading indexed documents...</div>
@@ -1272,6 +1383,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261201_v6"></script>
+    <script src="script.js?v=20261205_v1"></script>
 </body>
 </html>
